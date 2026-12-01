@@ -90,14 +90,19 @@ describe("draft task authoring",()=>{
     await waitFor(()=>expect(templatesApi.updateTask).toHaveBeenCalledWith("draft-1","task-2",expect.objectContaining({title:"Updated work",revision_token:"rev-1"})));
   });
 
-  it("surfaces dependency and gate conflicts without deleting references",async()=>{
-    templatesApi.deleteTask.mockRejectedValue({status:409,message:"Referenced",details:{detail:{code:"template_task_referenced",dependencies:[{dependency_id:"dep-1",relationship:"successor",other_task_id:"task-1"}],gate_mappings:[{id:"map-1",gate_code:"E001"}]}}});
+  it("lists a linked task's links and deletes it together with them on confirmation",async()=>{
+    templatesApi.deleteTask.mockRejectedValueOnce({status:409,message:"Referenced",details:{detail:{code:"template_task_referenced",dependencies:[{dependency_id:"dep-1",relationship:"successor",other_task_id:"task-1"}],gate_mappings:[{mapping_id:"map-1",gate_id:"gate-1",gate_code:"E001"}]}}});
     view(); await screen.findByTestId("draft-task-T002");
     fireEvent.click(screen.getAllByRole("button",{name:"Delete T002"})[0]);
-    fireEvent.click(screen.getByRole("button",{name:/delete task/i}));
-    expect(await screen.findByText("Task is still referenced")).toBeInTheDocument();
-    expect(screen.getByText("successor · related task task-1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:/^delete task$/i}));
+    expect(await screen.findByText("This task is linked to 2 items")).toBeInTheDocument();
+    expect(screen.getByText("T001 → T002")).toBeInTheDocument();
     expect(screen.getByText("E001")).toBeInTheDocument();
+    // Nothing was removed yet: the first attempt only reported the links.
+    expect(templatesApi.deleteTask).toHaveBeenCalledWith("draft-1","task-2","rev-1",{removeLinks:false});
+    fireEvent.click(screen.getByRole("button",{name:"Delete task and 2 links"}));
+    await waitFor(()=>expect(templatesApi.deleteTask).toHaveBeenLastCalledWith("draft-1","task-2","rev-1",{removeLinks:true}));
+    await waitFor(()=>expect(screen.queryByText("This task is linked to 2 items")).not.toBeInTheDocument());
   });
 
   it("reorders all tasks atomically and can cancel a local order",async()=>{

@@ -318,6 +318,7 @@ class TemplateTaskCommandService:
         task_id: uuid.UUID,
         *,
         revision_token: str,
+        remove_links: bool = False,
     ) -> TemplateTaskDeleteResponse:
         require_template_mutation_access(actor)
         with command_transaction(self.db):
@@ -329,7 +330,7 @@ class TemplateTaskCommandService:
             if task is None:
                 raise _task_not_found()
             references = self.tasks.blocking_references(task)
-            if references.blocked:
+            if references.blocked and not remove_links:
                 raise _conflict(
                     "template_task_referenced",
                     "Remove or remap the task references before deleting this task.",
@@ -355,6 +356,8 @@ class TemplateTaskCommandService:
             before = _audit_snapshot(task)
             deleted_id = task.id
             deleted_code = task.code
+            if references.blocked:
+                self._delete_task_links(actor, task, references)
             self.tasks.delete_task(task)
             new_revision = self.versions.touch(version)
             write_template_audit_event(
@@ -364,15 +367,54 @@ class TemplateTaskCommandService:
                     entity_type="template_task",
                     entity_id=deleted_id,
                     actor_user_id=actor.id,
-                    reason=f"Deleted unreferenced draft template task {deleted_code}.",
+                    reason=(
+                        f"Deleted draft template task {deleted_code} with its links."
+                        if references.blocked
+                        else f"Deleted unreferenced draft template task {deleted_code}."
+                    ),
                     before_json=before,
                 ),
             )
             result = TemplateTaskDeleteResponse(
                 task_id=deleted_id,
                 revision_token=new_revision,
+                removed_dependency_ids=[item.id for item in references.dependencies],
+                removed_gate_mapping_ids=[item.id for item in references.gate_mappings],
             )
         return result
+
+    def _delete_task_links(self, actor: User, task: V2TemplateTask, references) -> None:
+        """Remove the links pointing at a task about to be deleted, auditing
+        each the same way deleting it on its own would be."""
+        for item in references.dependencies:
+            write_template_audit_event(
+                self.db,
+                TemplateAuditWrite(
+                    action=TemplateAuditAction.TEMPLATE_DEPENDENCY_DELETED,
+                    entity_type="template_dependency",
+                    entity_id=item.id,
+                    actor_user_id=actor.id,
+                    reason=f"Removed with deleted draft template task {task.code}.",
+                    before_json={
+                        "relationship": item.relationship,
+                        "task_id": str(task.id),
+                        "other_task_id": str(item.other_task_id),
+                    },
+                ),
+            )
+        for item in references.gate_mappings:
+            write_template_audit_event(
+                self.db,
+                TemplateAuditWrite(
+                    action=TemplateAuditAction.TEMPLATE_GATE_MAPPING_CHANGED,
+                    entity_type="template_gate",
+                    entity_id=item.gate_id,
+                    actor_user_id=actor.id,
+                    reason=f"Unlinked deleted draft template task {task.code} from approval {item.gate_code}.",
+                    before_json={"removed_task_id": str(task.id), "mapping_id": str(item.id)},
+                ),
+            )
+        self.tasks.delete_references(references)
 
     def reorder_tasks(
         self,

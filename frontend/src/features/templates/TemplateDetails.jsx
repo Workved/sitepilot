@@ -103,11 +103,13 @@ function DependencySummary({ counts }) {
   return <section aria-label="Dependency summary"><StatStrip className="sm:grid-cols-3 xl:grid-cols-5" items={metricItems(cards)}/></section>;
 }
 
-export function TemplateDetails({ versionId, user, onBack, onClone, onArchive, onDeleteDraft, onOpenDraftEditor, activeTemplateTab, onTabChange, debounceMs = 350 }) {
+export function TemplateDetails({ versionId, user, onBack, onClone, onEditPublished, onArchive, onDeleteDraft, onOpenDraftEditor, activeTemplateTab, onTabChange, debounceMs = 350 }) {
   const [summary, setSummary] = useState(null);
   const [versionLoading, setVersionLoading] = useState(true);
   const [versionError, setVersionError] = useState(null);
   const [versionRetry, setVersionRetry] = useState(0);
+  const [editStarting, setEditStarting] = useState(false);
+  const [editError, setEditError] = useState("");
 
   const [search, setSearch] = useState("");
   const [scheduleClassification, setScheduleClassification] = useState("");
@@ -295,6 +297,21 @@ export function TemplateDetails({ versionId, user, onBack, onClone, onArchive, o
     return <div className="grid gap-4"><Button variant="ghost" className="w-fit" onClick={onBack}><ArrowLeft size={17}/> Back to Templates</Button><Alert tone="danger" className="items-center"><div><strong className="block">{copy.title}</strong><span className="mt-1 block font-medium">{copy.description}</span></div>{!versionError?.status || versionError.status >= 500 ? <Button size="sm" variant="secondary" onClick={() => setVersionRetry(value => value + 1)}><RefreshCw size={15}/> Retry</Button> : null}</Alert></div>;
   }
 
+  // Published versions stay frozen: "Edit" opens the template's open draft,
+  // or clones this version into a new one, and goes straight to the editor.
+  const canEditPublished = Boolean(onEditPublished) && summary.status === "published" && summary.is_current_published;
+  async function startEditPublished() {
+    if (editStarting) return;
+    setEditStarting(true);
+    setEditError("");
+    try {
+      await onEditPublished(summary);
+    } catch (error) {
+      setEditError(error?.message || "Please try again.");
+      setEditStarting(false);
+    }
+  }
+
   return <div className="grid gap-5" data-testid="template-details">
     <Button variant="ghost" size="sm" className="-ml-2 w-fit" onClick={onBack}><ArrowLeft size={16}/> Back to Templates</Button>
     <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4 rounded-[20px] border border-line bg-white p-5">
@@ -317,9 +334,12 @@ export function TemplateDetails({ versionId, user, onBack, onClone, onArchive, o
         {summary.status === "draft" && onDeleteDraft && <Button size="sm" variant="danger" onClick={() => onDeleteDraft(summary)}><Trash2 size={16}/> Delete Draft</Button>}
         {onArchive && summary.status === "published" && <Button size="sm" variant="secondary" onClick={() => onArchive(summary)}><Archive size={16}/> Archive Version</Button>}
         {onClone && summary.status !== "archived" && <Button size="sm" variant="secondary" onClick={() => onClone(summary)}><Copy size={16}/> Clone</Button>}
+        {canEditPublished && <Button size="sm" loading={editStarting} onClick={startEditPublished} title={summary.existing_draft ? `Continue draft version ${summary.existing_draft.version_no}` : "Opens a new draft version. Projects already running are not affected."}><PencilLine size={16}/> {summary.existing_draft ? `Continue draft v${summary.existing_draft.version_no}` : "Edit"}</Button>}
         {summary.status === "draft" && onOpenDraftEditor && <Button size="sm" onClick={() => onOpenDraftEditor(summary)}><PencilLine size={16}/> Edit draft</Button>}
       </div>
     </header>
+
+    {editError && <Alert tone="danger" role="alert"><AlertTriangle size={18}/><div><strong className="block">Editing could not start</strong><span className="mt-1 block font-medium">{editError}</span></div></Alert>}
 
     <section aria-label="Template summary"><StatStrip items={[
       { label: "Template tasks", value: summary.task_count, tone: "blue" },

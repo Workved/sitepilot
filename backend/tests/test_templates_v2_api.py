@@ -315,6 +315,36 @@ class TemplateListApiTests(unittest.TestCase):
         self.assertIsNotNone(payload["created_at"])
         self.assertIsNotNone(payload["published_at"])
 
+    def test_published_version_names_the_templates_open_draft_for_authors_only(self):
+        # No draft of this template yet.
+        self.assertIsNone(self.get_version_response(UserRole.admin).json()["existing_draft"])
+        with self.Session.begin() as session:
+            template_id = session.get(V2TemplateVersion, self.published_id).template_id
+            older = V2TemplateVersion(
+                template_id=template_id, version_no=7, status="draft", duration_days=45,
+                content_hash="alpha-draft-7", is_current_published=False, created_by=ACTOR_ID,
+            )
+            newer = V2TemplateVersion(
+                template_id=template_id, version_no=8, status="draft", duration_days=45,
+                content_hash="alpha-draft-8", is_current_published=False, created_by=ACTOR_ID,
+            )
+            session.add_all([older, newer])
+            session.flush()
+            draft_ids = [older.id, newer.id]
+            newer_id = newer.id
+        try:
+            for role in (UserRole.super_admin, UserRole.admin):
+                payload = self.get_version_response(role).json()
+                self.assertEqual(payload["existing_draft"], {"version_id": str(newer_id), "version_no": 8})
+            # A PM never learns a draft exists.
+            self.assertIsNone(self.get_version_response(UserRole.project_manager).json()["existing_draft"])
+            # A draft's own detail does not point at itself or a sibling.
+            self.assertIsNone(self.get_version_response(UserRole.admin, newer_id).json()["existing_draft"])
+        finally:
+            with self.Session.begin() as session:
+                for draft_id in draft_ids:
+                    session.delete(session.get(V2TemplateVersion, draft_id))
+
     def test_all_99_tasks_paginate_in_deterministic_schedule_order(self):
         first = self.get_tasks_response(UserRole.admin, params={"page": 1, "page_size": 20}).json()
         last = self.get_tasks_response(UserRole.admin, params={"page": 5, "page_size": 20}).json()
