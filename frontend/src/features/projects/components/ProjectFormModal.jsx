@@ -14,8 +14,19 @@ export function derivedHandoverDate(startDate, template) {
   return handover;
 }
 
-function userOptions(items, placeholder) {
-  return <><option value="">{placeholder}</option>{items.map(item => <option key={item.user_id} value={item.user_id}>{item.name} - {item.designation}</option>)}</>;
+// Any number of people per role: one tick box each, read with
+// FormData.getAll(name) on submit.
+function PeoplePicker({ legend, name, people, emptyText, errorId }) {
+  return <fieldset className="grid min-w-0 gap-2" aria-describedby={errorId}>
+    <legend className="mb-1 text-sm font-medium text-slate-800">{legend}</legend>
+    {people.length ? <div className="so-scroll grid max-h-48 gap-1 overflow-y-auto rounded-xl border border-line bg-white p-2">
+      {people.map(person => <label key={person.user_id} className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-slate-800 hover:bg-slate-50">
+        <input type="checkbox" name={name} value={person.user_id} className="size-4 shrink-0 accent-blue-700"/>
+        <span className="min-w-0 truncate">{person.name}<span className="text-slate-500"> - {person.designation}</span></span>
+      </label>)}
+    </div> : <p className="rounded-xl border border-dashed border-line px-3 py-2 text-sm text-slate-500">{emptyText}</p>}
+    <small id={errorId} data-field-error={name} className="font-medium text-rose-600"/>
+  </fieldset>;
 }
 
 function templateOptions(items) {
@@ -39,8 +50,8 @@ function validateCreate(values) {
   if (!values.site_address.trim()) errors.site_address = "Location is required.";
   if (!values.start_date) errors.start_date = "Proposed start date is required.";
   else if (values.start_date < todayIso()) errors.start_date = "The proposed start date cannot be before today.";
-  if (!values.project_manager_user_id) errors.project_manager_user_id = "Select an active Project Manager.";
-  if (!values.supervisor_user_id) errors.supervisor_user_id = "Select an active Supervisor.";
+  if (!values.project_manager_user_ids.length) errors.project_manager_user_ids = "Select at least one Project Manager.";
+  if (!values.supervisor_user_ids.length) errors.supervisor_user_ids = "Select at least one Supervisor.";
   if (!values.template_version_id) errors.template_version_id = "Select a published template version.";
   return errors;
 }
@@ -72,7 +83,10 @@ export function ProjectFormModal({ project = null, references, templates = [], t
     event.preventDefault();
     if (saving) return;
     const form = event.currentTarget;
-    const values = Object.fromEntries(new FormData(form));
+    const formData = new FormData(form);
+    const values = Object.fromEntries(formData);
+    values.project_manager_user_ids = formData.getAll("project_manager_user_ids");
+    values.supervisor_user_ids = formData.getAll("supervisor_user_ids");
     // A disabled input is omitted from FormData, and the start date is
     // disabled once a template is attached - so read it from state, which is
     // the source of truth for this field in both modes. The template select
@@ -113,8 +127,8 @@ export function ProjectFormModal({ project = null, references, templates = [], t
       client_name: values.client_name.trim(),
       site_address: values.site_address.trim(),
       start_date: values.start_date,
-      project_manager_user_id: values.project_manager_user_id,
-      supervisor_user_id: values.supervisor_user_id,
+      project_manager_user_ids: values.project_manager_user_ids,
+      supervisor_user_ids: values.supervisor_user_ids,
       template_version_id: values.template_version_id,
     });
   }
@@ -199,10 +213,10 @@ export function ProjectFormModal({ project = null, references, templates = [], t
         </FormSection>}
 
         {!editing && <>
-          <FormSection title="Accountability" description="Only active users with the correct role are available." icon={UsersRound}>
+          <FormSection title="Accountability" description="Pick one or more of each. Only active users with the correct role are listed." icon={UsersRound}>
             <FormGrid>
-              <Field label="Project Manager" htmlFor="project-manager"><Select id="project-manager" name="project_manager_user_id" required aria-describedby="pm-error">{userOptions(references.project_managers || [], "Select Project Manager")}</Select><small id="pm-error" data-field-error="project_manager_user_id" className="font-medium text-rose-600"/></Field>
-              <Field label="Supervisor" htmlFor="project-supervisor"><Select id="project-supervisor" name="supervisor_user_id" required aria-describedby="supervisor-error">{userOptions(references.supervisors || [], "Select Supervisor")}</Select><small id="supervisor-error" data-field-error="supervisor_user_id" className="font-medium text-rose-600"/></Field>
+              <PeoplePicker legend="Project Managers" name="project_manager_user_ids" people={references.project_managers || []} emptyText="No active Project Managers." errorId="pm-error"/>
+              <PeoplePicker legend="Supervisors" name="supervisor_user_ids" people={references.supervisors || []} emptyText="No active Supervisors." errorId="supervisor-error"/>
             </FormGrid>
           </FormSection>
 

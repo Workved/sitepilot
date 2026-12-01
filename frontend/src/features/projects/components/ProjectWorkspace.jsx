@@ -15,6 +15,7 @@ import { ProjectTeamPane } from "./ProjectTeamPane";
 import { ProjectTemplateReview } from "./ProjectTemplateReview";
 import { ProjectVendorPanel } from "./ProjectVendorPanel";
 import { SnagList } from "../../snags/SnagList";
+import { roleNames } from "../../../utils/projectTeam";
 
 const statusTone = { draft: "gray", active: "green", on_hold: "orange", completed: "blue", archived: "gray" };
 const longDate = value => (value
@@ -132,8 +133,8 @@ export function ProjectWorkspace({ projectId, references, templates = [], user, 
 
   const panes = panesFor(project, user.role);
   const activePane = panes.some(([key]) => key === pane) ? pane : "overview";
-  const pmName = project.memberships?.find(item => item.project_role === "project_manager")?.name;
-  const supervisorName = project.memberships?.find(item => item.project_role === "site_supervisor")?.name;
+  const pmName = roleNames(project.memberships, "project_manager");
+  const supervisorName = roleNames(project.memberships, "site_supervisor");
   const canEdit = ["admin", "super_admin"].includes(user.role)
     || project.memberships?.some(item => item.project_role === "project_manager" && item.user_id === user.id);
 

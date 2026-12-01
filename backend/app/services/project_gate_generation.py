@@ -33,7 +33,10 @@ class ProjectGateGenerationService:
                    V2ProjectMembership.project_role == "project_manager",
                    V2ProjectMembership.ends_at.is_(None), User.active.is_(True),
                    User.role == UserRole.project_manager)
-            .order_by(V2ProjectMembership.starts_at.desc())
+            # Several PMs are allowed: the gates' accountable PM is the one
+            # assigned first.
+            .order_by(V2ProjectMembership.starts_at.asc(), V2ProjectMembership.id)
+            .limit(1)
         ).scalar_one_or_none()
         if not row: raise HTTPException(422, "Assign an active Project Manager before generating external gates.")
         return row

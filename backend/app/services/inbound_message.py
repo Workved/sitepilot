@@ -240,12 +240,14 @@ EmployeeIdentity = tuple[User, EmployeeProfile]
 def active_pm_user(db: Session, project_id: uuid.UUID) -> User | None:
     """The project's active PM, who records a vendor's acknowledgement on the
     vendor's behalf (see the actor-substitution note above)."""
+    # A project can have several PMs; any of them may record on the
+    # vendor's behalf, so take the one assigned first for a stable choice.
     membership = db.scalar(
         select(V2ProjectMembership).where(
             V2ProjectMembership.project_id == project_id,
             V2ProjectMembership.project_role == "project_manager",
             V2ProjectMembership.ends_at.is_(None),
-        )
+        ).order_by(V2ProjectMembership.starts_at.asc(), V2ProjectMembership.id).limit(1)
     )
     if membership is None:
         return None

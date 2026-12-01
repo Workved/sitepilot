@@ -2,6 +2,7 @@ import { Check, CircleAlert, Clock3 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { projectsApi } from "../../../api/projectsApi";
 import { Alert, Button, Pill } from "../../../components/ui";
+import { roleNames } from "../../../utils/projectTeam";
 
 const longDate = value => (value
   ? new Date(`${value}T00:00:00`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })
@@ -83,8 +84,8 @@ export function ProjectSetupPane({ project, activity, templates = [], user, onCh
       <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true"><div className="h-full rounded-full bg-emerald-600" style={{ width: `${readyCount * 25}%` }}/></div>
 
       <div className="mt-4 grid gap-2 md:grid-cols-2">
-        <ReadinessRow label="Project Manager" ready={setup.has_project_manager} detail={project.memberships?.find(item => item.project_role === "project_manager")?.name}/>
-        <ReadinessRow label="Site Supervisor" ready={setup.has_site_supervisor} detail={project.memberships?.find(item => item.project_role === "site_supervisor")?.name}/>
+        <ReadinessRow label="Project Manager" ready={setup.has_project_manager} detail={roleNames(project.memberships, "project_manager")}/>
+        <ReadinessRow label="Site Supervisor" ready={setup.has_site_supervisor} detail={roleNames(project.memberships, "site_supervisor")}/>
         <ReadinessRow label="Approved template" ready={setup.has_template} detail={selectedTemplate?.template_name}/>
         <ReadinessRow label="Target handover" ready={setup.has_target_handover_date} detail={longDate(project.target_handover_date)}/>
         <ReadinessRow
@@ -158,8 +159,8 @@ export function ProjectSetupPane({ project, activity, templates = [], user, onCh
       <h3 className="text-[15px] font-medium text-slate-950">Captured at creation</h3>
       <dl className="mt-3 grid gap-3 sm:grid-cols-4">
         {[
-          ["Project Manager", project.memberships?.find(item => item.project_role === "project_manager")?.name || "Not assigned"],
-          ["Supervisor", project.memberships?.find(item => item.project_role === "site_supervisor")?.name || "Not assigned"],
+          ["Project Manager", roleNames(project.memberships, "project_manager") || "Not assigned"],
+          ["Supervisor", roleNames(project.memberships, "site_supervisor") || "Not assigned"],
           ["Start", longDate(project.start_date)],
           ["Handover", longDate(project.target_handover_date)],
         ].map(([label, value]) => <div key={label}>

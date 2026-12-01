@@ -48,7 +48,9 @@ class ProjectManualGateService:
                 User.active.is_(True),
                 User.role == UserRole.project_manager,
             )
-            .order_by(V2ProjectMembership.starts_at.desc())
+            # Same accountable PM as generated gates: the one assigned first.
+            .order_by(V2ProjectMembership.starts_at.asc(), V2ProjectMembership.id)
+            .limit(1)
         )
         if not pm:
             raise HTTPException(422, "Assign an active Project Manager before adding an approval.")

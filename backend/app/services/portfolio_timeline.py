@@ -59,13 +59,17 @@ class PortfolioTimelineService:
         for task in self.db.scalars(select(Task).where(Task.project_id.in_(ids))).all():
             tasks_by_project.setdefault(task.project_id, []).append(task)
 
-        pm_names = dict(self.db.execute(
+        # A project can have several PMs: show them all, first assigned first.
+        pm_names: dict = {}
+        for project_id, name in self.db.execute(
             select(V2ProjectMembership.project_id, User.name)
             .join(EmployeeProfile, EmployeeProfile.id == V2ProjectMembership.employee_id)
             .join(User, User.id == EmployeeProfile.user_id)
             .where(V2ProjectMembership.project_id.in_(ids), V2ProjectMembership.project_role == "project_manager",
                    V2ProjectMembership.ends_at.is_(None))
-        ).all())
+            .order_by(V2ProjectMembership.starts_at)
+        ).all():
+            pm_names[project_id] = f"{pm_names[project_id]}, {name}" if project_id in pm_names else name
 
         approvals_by_project: dict = {}
         for approval, name in self.db.execute(
