@@ -89,6 +89,22 @@ export function TemplatesPage({ user, debounceMs = 350 }) {
     setRetryKey(value => value + 1);
   }
 
+  async function editPublished(published) {
+    // One draft per template at a time: continue it rather than starting another.
+    if (published.existing_draft?.version_id) {
+      const draft = await templatesApi.getVersion(published.existing_draft.version_id);
+      if (draft?.status !== "draft") throw new Error("That draft is no longer open. Refresh and try again.");
+      setDraftEditorSummary(draft);
+      setSelectedTemplateVersionId(draft.version_id);
+      setActiveTemplateTab("tasks");
+      setTemplateView("editor");
+      return;
+    }
+    const response = await templatesApi.cloneVersion(published.version_id, { change_note: `Edited from version ${published.version_no}.` });
+    if (response?.version_id === published.version_id) throw new Error("The server did not return a separate draft. The published version is unchanged.");
+    openCreatedDraft(response);
+  }
+
   function backToList() {
     setTemplateView("list");
     setSelectedTemplateVersionId(null);
@@ -112,6 +128,7 @@ export function TemplatesPage({ user, debounceMs = 350 }) {
         onTabChange={setActiveTemplateTab}
         onBack={backToList}
         onClone={canManageTemplates ? source => setAuthoring({ mode: "clone", source }) : undefined}
+        onEditPublished={canManageTemplates ? editPublished : undefined}
         onArchive={canManageTemplates ? source => setArchiveVersion(source) : undefined}
         onDeleteDraft={canManageTemplates ? source => setDeleteDraftVersion(source) : undefined}
         onOpenDraftEditor={canManageTemplates ? source => {
@@ -129,7 +146,7 @@ export function TemplatesPage({ user, debounceMs = 350 }) {
     <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
       <div className="min-w-0">
         <h2 className="text-[17px] font-medium text-slate-950">Template library</h2>
-        <p className="mt-0.5 max-w-2xl text-sm leading-6 text-slate-500">{canManageTemplates ? "The schedules new projects are created from. Clone a template to make changes, then review and publish it." : "View the schedules new projects are created from. This view is read-only."}</p>
+        <p className="mt-0.5 max-w-2xl text-sm leading-6 text-slate-500">{canManageTemplates ? "The schedules new projects are created from. Open a template and click Edit to change it, or Clone to start a new one from it, then review and publish." : "View the schedules new projects are created from. This view is read-only."}</p>
         {!loading && !error && <p className="mt-2 flex flex-wrap gap-2 text-xs">
           <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-700">{result.pagination.total} {result.pagination.total === 1 ? "version" : "versions"}</span>
         </p>}

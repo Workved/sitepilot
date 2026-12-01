@@ -16,7 +16,7 @@ export const templatesApi = {
   listTasks: (versionId, params, options = {}) => api(`/api/v2/templates/versions/${versionId}/tasks${query(params)}`, options),
   createTask: (versionId, payload, options = {}) => api(`/api/v2/templates/versions/${versionId}/tasks`, { ...options, method: "POST", body: JSON.stringify(payload) }),
   updateTask: (versionId, taskId, payload, options = {}) => api(`/api/v2/templates/versions/${versionId}/tasks/${taskId}`, { ...options, method: "PATCH", body: JSON.stringify(payload) }),
-  deleteTask: (versionId, taskId, revisionToken, options = {}) => api(`/api/v2/templates/versions/${versionId}/tasks/${taskId}${query({ revision_token: revisionToken })}`, { ...options, method: "DELETE" }),
+  deleteTask: (versionId, taskId, revisionToken, { removeLinks = false, ...options } = {}) => api(`/api/v2/templates/versions/${versionId}/tasks/${taskId}${query({ revision_token: revisionToken, ...(removeLinks ? { remove_links: "true" } : {}) })}`, { ...options, method: "DELETE" }),
   reorderTasks: (versionId, payload, options = {}) => api(`/api/v2/templates/versions/${versionId}/tasks/reorder`, { ...options, method: "POST", body: JSON.stringify(payload) }),
   listDependencies: (versionId, params, options = {}) => api(`/api/v2/templates/versions/${versionId}/dependencies${query(params)}`, options),
   createDependency: (versionId, payload, options = {}) => api(`/api/v2/templates/versions/${versionId}/dependencies`, { ...options, method: "POST", body: JSON.stringify(payload) }),

@@ -85,24 +85,41 @@ function TaskRow({ task, index, count, disableMove, onEdit, onDelete, onMove }) 
   </article>;
 }
 
-function DeleteTaskModal({ task, busy, error, onClose, onConfirm }) {
+function gateTaskCount(gate) {
+  return gate?.affected_tasks?.length || gate?.task_ids?.length || 0;
+}
+
+function DeleteTaskModal({ task, tasks = [], gates: allGates = [], busy, error, onClose, onConfirm }) {
   const detail = error?.details?.detail;
   const dependencies = detail?.dependencies || [];
   const gates = detail?.gate_mappings || [];
   const referenced = detail?.code === "template_task_referenced";
+  const linkCount = dependencies.length + gates.length;
+  const codeById = Object.fromEntries(tasks.map(item => [item.id, item.code]));
+  const gateById = Object.fromEntries(allGates.map(item => [item.id, item]));
+  const dependencyLabel = item => {
+    if (item.predecessor_code && item.successor_code) return item.predecessor_code + " → " + item.successor_code;
+    const other = codeById[item.other_task_id] || "another task";
+    return item.relationship === "predecessor" ? task.code + " → " + other : other + " → " + task.code;
+  };
+  // An exact approval whose only task is this one is left with none; publishing then asks for a new link.
+  const emptiedGates = gates.filter(item => gateTaskCount(gateById[item.gate_id]) === 1);
   return <Modal title={"Delete " + task.code + "?"} subtitle="Draft task deletion is permanent." onClose={onClose} className="sm:max-w-lg">
     <div className="grid gap-5">
-      {error && <Alert tone="danger" role="alert"><AlertTriangle size={18}/><div><strong>{referenced ? "Task is still referenced" : "Task was not deleted"}</strong><span className="mt-1 block">{referenced ? "Other tasks or approvals still point to it. Remove those links first." : apiMessage(error)}</span></div></Alert>}
+      {error && !referenced && <Alert tone="danger" role="alert"><AlertTriangle size={18}/><div><strong>Task was not deleted</strong><span className="mt-1 block">{apiMessage(error)}</span></div></Alert>}
+      {referenced && <Alert tone="warning" role="alert"><AlertTriangle size={18}/><div><strong>This task is linked to {linkCount} {linkCount === 1 ? "item" : "items"}</strong><span className="mt-1 block">Deleting it also removes these links. The other tasks and approvals stay.</span></div></Alert>}
       {referenced && <div className="grid gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-950">
-        {dependencies.length > 0 && <div><strong>"Can't start until" links ({dependencies.length})</strong><ul className="mt-2 list-disc space-y-1 pl-5">{dependencies.map((item,index) => <li key={item.id || index}>{item.predecessor_code && item.successor_code ? item.predecessor_code + " → " + item.successor_code : (item.relationship || "dependency").replaceAll("_"," ") + " · related task " + item.other_task_id}</li>)}</ul></div>}
-        {gates.length > 0 && <div><strong>Prerequisite approvals ({gates.length})</strong><ul className="mt-2 list-disc space-y-1 pl-5">{gates.map((item,index) => <li key={item.id || index}>{item.gate_code || item.code || "Mapped gate"}</li>)}</ul></div>}
+        {dependencies.length > 0 && <div><strong>"Can't start until" links ({dependencies.length})</strong><ul className="mt-2 list-disc space-y-1 pl-5">{dependencies.map((item,index) => <li key={item.dependency_id || item.id || index}>{dependencyLabel(item)}</li>)}</ul></div>}
+        {gates.length > 0 && <div><strong>Prerequisite approvals ({gates.length})</strong><ul className="mt-2 list-disc space-y-1 pl-5">{gates.map((item,index) => <li key={item.mapping_id || item.id || index}>{item.gate_code || item.code || "Mapped gate"}</li>)}</ul></div>}
       </div>}
+      {referenced && emptiedGates.length > 0 && <p className="text-xs font-semibold leading-5 text-orange-800">{emptiedGates.map(item => item.gate_code).join(", ")} will have no linked task. Link {emptiedGates.length === 1 ? "it" : "them"} to another task before you publish.</p>}
       {!referenced && <p className="text-sm leading-6 text-slate-600">This will remove <strong className="text-slate-950">{task.title}</strong> from the draft. Published versions are not affected.</p>}
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button variant="secondary" onClick={onClose}>Cancel</Button>{!referenced && <Button variant="danger" loading={busy} onClick={onConfirm}><Trash2 size={16}/> Delete task</Button>}</div>
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button variant="secondary" onClick={onClose}>Cancel</Button>{referenced
+        ? <Button variant="danger" loading={busy} onClick={() => onConfirm({ removeLinks: true })}><Trash2 size={16}/> Delete task and {linkCount} {linkCount === 1 ? "link" : "links"}</Button>
+        : <Button variant="danger" loading={busy} onClick={() => onConfirm()}><Trash2 size={16}/> Delete task</Button>}</div>
     </div>
   </Modal>;
 }
-
 
 function DependencyRow({ dependency, onEdit, onDelete }) {
   return <article data-testid={"draft-dependency-" + dependency.id} className="rounded-[20px] border border-line bg-white p-4">
@@ -299,11 +316,12 @@ export function TemplateDraftEditorEntry({ summary: initialSummary, user, onBack
     if(linkFailure) setMutationError(linkFailure);
   }
 
-  async function confirmDelete() {
+  async function confirmDelete({ removeLinks = false } = {}) {
     if(deleting) return;
-    setDeleting(true);setDeleteError(null);
+    setDeleting(true);
+    if(!removeLinks) setDeleteError(null);
     try {
-      const response=await templatesApi.deleteTask(summary.version_id,deleteTask.id,summary.revision_token);
+      const response=await templatesApi.deleteTask(summary.version_id,deleteTask.id,summary.revision_token,{ removeLinks });
       setSummary(current=>({...current,revision_token:response.revision_token}));
       setDeleteTask(null);
       await refresh();
@@ -427,7 +445,7 @@ export function TemplateDraftEditorEntry({ summary: initialSummary, user, onBack
     <div className={activeEditorTab === "validation" ? "block" : "hidden"} aria-hidden={activeEditorTab !== "validation"}><TemplateValidationPublishPanel summary={summary} active={activeEditorTab === "validation"} tasks={tasks} gates={gates} onFix={fixIssue} onRefresh={refresh} onPublished={onPublished}/></div>
 
     {editorOpen && <TemplateTaskEditorModal task={editorTask} tasks={tasks} dependencies={dependencies} versionId={summary.version_id} durationDays={summary.duration_days} revisionToken={summary.revision_token} nextSequence={tasks.length+1} suggestedCode={nextStructuredCode(tasks, "T")} onClose={()=>{setEditorOpen(false);setFormDirty(false);reloadAfterReferenceChanges();}} onSaved={saveTask} onDirtyChange={setFormDirty} onReferencesChanged={referencesChanged}/>}
-    {deleteTask && <DeleteTaskModal task={deleteTask} busy={deleting} error={deleteError} onClose={()=>{setDeleteTask(null);setDeleteError(null);}} onConfirm={confirmDelete}/>}
+    {deleteTask && <DeleteTaskModal task={deleteTask} tasks={tasks} gates={gates} busy={deleting} error={deleteError} onClose={()=>{setDeleteTask(null);setDeleteError(null);}} onConfirm={confirmDelete}/>}
     {dependencyEditorOpen && <TemplateDependencyEditorModal dependency={editorDependency} tasks={tasks} revisionToken={summary.revision_token} nextSequence={dependencies.length+1} onClose={()=>{setDependencyEditorOpen(false);setFormDirty(false);}} onSaved={saveDependency} onDirtyChange={setFormDirty}/>} 
     {deleteDependency && <DeleteDependencyModal dependency={deleteDependency} busy={deletingDependency} error={dependencyDeleteError} onClose={()=>{setDeleteDependency(null);setDependencyDeleteError(null);}} onConfirm={confirmDependencyDelete}/>} 
     {gateEditorOpen && <TemplateGateEditorModal gate={editorGate} tasks={tasks} versionId={summary.version_id} durationDays={summary.duration_days} revisionToken={summary.revision_token} nextSequence={gates.length+1} suggestedCode={nextStructuredCode(gates, "E")} onClose={()=>{setGateEditorOpen(false);setFormDirty(false);reloadAfterReferenceChanges();}} onSaved={saveGate} onDirtyChange={setFormDirty} onReferencesChanged={referencesChanged}/>} 

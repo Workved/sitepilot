@@ -128,6 +128,9 @@ class TemplateTaskDeleteResponse(BaseModel):
     task_id: uuid.UUID
     deleted: bool = True
     revision_token: str
+    # Filled only when the task was deleted together with its links.
+    removed_dependency_ids: list[uuid.UUID] = []
+    removed_gate_mapping_ids: list[uuid.UUID] = []
 
 
 class TemplateTaskReorderResult(BaseModel):

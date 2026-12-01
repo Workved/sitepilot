@@ -546,6 +546,58 @@ class TemplateTaskCommandApiTests(unittest.TestCase):
             self.assertIsNotNone(session.get(V2TemplateTask, self.task_two_id))
         self.audit_writer.assert_not_called()
 
+    def test_delete_with_remove_links_removes_task_and_its_links(self):
+        response = self.client.delete(
+            f"/api/v2/templates/versions/{self.draft_id}/tasks/{self.task_two_id}",
+            params={"revision_token": self.revision(), "remove_links": "true"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["deleted"])
+        self.assertEqual(len(body["removed_dependency_ids"]), 1)
+        self.assertEqual(len(body["removed_gate_mapping_ids"]), 1)
+        with self.Session() as session:
+            self.assertIsNone(session.get(V2TemplateTask, self.task_two_id))
+            self.assertEqual(
+                session.scalars(
+                    select(V2TemplateTaskDependency).where(
+                        (V2TemplateTaskDependency.predecessor_task_id == self.task_two_id)
+                        | (V2TemplateTaskDependency.successor_task_id == self.task_two_id)
+                    )
+                ).all(),
+                [],
+            )
+            self.assertEqual(
+                session.scalars(
+                    select(V2TemplateExternalGateTask).where(
+                        V2TemplateExternalGateTask.template_task_id == self.task_two_id
+                    )
+                ).all(),
+                [],
+            )
+            # The other tasks stay.
+            self.assertIsNotNone(session.get(V2TemplateTask, self.task_one_id))
+            self.assertIsNotNone(session.get(V2TemplateTask, self.task_three_id))
+        actions = [call.args[1].action for call in self.audit_writer.call_args_list]
+        self.assertEqual(
+            actions,
+            [
+                TemplateAuditAction.TEMPLATE_DEPENDENCY_DELETED,
+                TemplateAuditAction.TEMPLATE_GATE_MAPPING_CHANGED,
+                TemplateAuditAction.TEMPLATE_TASK_DELETED,
+            ],
+        )
+
+    def test_delete_with_remove_links_still_requires_a_draft_and_an_admin(self):
+        self.set_role(UserRole.project_manager)
+        response = self.client.delete(
+            f"/api/v2/templates/versions/{self.draft_id}/tasks/{self.task_two_id}",
+            params={"revision_token": self.revision(), "remove_links": "true"},
+        )
+        self.assertEqual(response.status_code, 403)
+        with self.Session() as session:
+            self.assertIsNotNone(session.get(V2TemplateTask, self.task_two_id))
+
     def test_complete_reorder_is_atomic_and_audited(self):
         original_revision = self.revision()
         response = self.client.post(

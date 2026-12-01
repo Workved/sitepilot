@@ -30,7 +30,7 @@ function PublishModal({ initialNote, busy, error, onClose, onPublish }) {
   }
   return <Modal title="Publish this version?" subtitle="New projects will use this version." onClose={onClose} className="sm:max-w-xl">
     <div className="grid gap-5">
-      <Alert tone="warning"><TriangleAlert size={18}/><div><strong>It can't be edited after publishing</strong><span className="mt-1 block">New projects will use it; existing projects don't change. To make more changes later, clone it into a new draft.</span></div></Alert>
+      <Alert tone="warning"><TriangleAlert size={18}/><div><strong>It can't be edited after publishing</strong><span className="mt-1 block">New projects will use it; existing projects don't change. To make more changes later, click Edit on it: that opens a new draft.</span></div></Alert>
       {(error || localError) && <Alert tone="danger" role="alert"><AlertCircle size={18}/><div><strong>Not published</strong><span className="mt-1 block">{localError || responseMessage(error)}</span></div></Alert>}
       <Field label="Change note" hint="What changed in this version.">
         <Textarea aria-label="Change note" value={changeNote} onChange={event => setChangeNote(event.target.value)} placeholder="Updated flooring sequence and Fire NOC timing."/>

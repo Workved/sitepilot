@@ -170,6 +170,16 @@ class TemplateTaskRepository:
         ]
         return TaskBlockingReferences(dependencies=dependencies, gate_mappings=gate_mappings)
 
+    def delete_references(self, references: TaskBlockingReferences) -> None:
+        """Remove the dependency rows and exact gate links that point at a task."""
+        dependency_ids = [item.id for item in references.dependencies]
+        mapping_ids = [item.id for item in references.gate_mappings]
+        if dependency_ids:
+            self.db.execute(delete(V2TemplateTaskDependency).where(V2TemplateTaskDependency.id.in_(dependency_ids)))
+        if mapping_ids:
+            self.db.execute(delete(V2TemplateExternalGateTask).where(V2TemplateExternalGateTask.id.in_(mapping_ids)))
+        self.db.flush()
+
     def delete_task(self, task: V2TemplateTask) -> None:
         # Reference links go with the task; the shared file rows stay.
         self.db.execute(delete(V2TemplateTaskReferenceFile).where(V2TemplateTaskReferenceFile.template_task_id == task.id))

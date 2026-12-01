@@ -73,6 +73,11 @@ class PaginationMetadata(BaseModel):
 class TemplateListResponse(BaseModel):
     items: list[TemplateListItem]
     pagination: PaginationMetadata
+class TemplateExistingDraft(BaseModel):
+    version_id: uuid.UUID
+    version_no: int
+
+
 class TemplateVersionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -92,6 +97,9 @@ class TemplateVersionResponse(BaseModel):
     created_at: datetime
     published_at: datetime | None
     revision_token: str
+    # Template authors only: the newest draft of this same template, so
+    # "Edit" on a published version opens it instead of starting a second one.
+    existing_draft: TemplateExistingDraft | None = None
 
 
 class TemplateTaskItem(BaseModel):

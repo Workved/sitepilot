@@ -8,9 +8,11 @@ from __future__ import annotations
 import uuid
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import User, UserRole
+from app.template_models import V2TemplateVersion
 from app.repositories.template_repository import (
     DEFAULT_PAGE_SIZE,
     TemplateAggregateCounts,
@@ -29,6 +31,7 @@ TEMPLATE_NOT_FOUND_DETAIL = "Template version not found."
 
 class TemplateQueryService:
     def __init__(self, session: Session, repository: TemplateRepository | None = None):
+        self.session = session
         self.repository = repository or TemplateRepository(session)
 
     @staticmethod
@@ -63,6 +66,15 @@ class TemplateQueryService:
         if version is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=TEMPLATE_NOT_FOUND_DETAIL)
         return version
+
+    def latest_draft(self, template_id: uuid.UUID) -> V2TemplateVersion | None:
+        """The newest draft version of a template, if any."""
+        return self.session.scalar(
+            select(V2TemplateVersion)
+            .where(V2TemplateVersion.template_id == template_id, V2TemplateVersion.status == "draft")
+            .order_by(V2TemplateVersion.version_no.desc())
+            .limit(1)
+        )
 
     def list_tasks(
         self,

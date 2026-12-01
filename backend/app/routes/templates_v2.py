@@ -174,6 +174,7 @@ def delete_template_task(
     version_id: uuid.UUID,
     task_id: uuid.UUID,
     revision_token: str = Query(min_length=1, max_length=100),
+    remove_links: bool = Query(False),
     actor: User = Depends(require_template_mutator),
     db: Session = Depends(get_db),
 ) -> TemplateTaskDeleteResponse:
@@ -182,6 +183,7 @@ def delete_template_task(
         version_id,
         task_id,
         revision_token=revision_token,
+        remove_links=remove_links,
     )
 
 @router.post(
@@ -322,9 +324,15 @@ def get_template_version(
     actor: User = Depends(require_template_reader),
     db: Session = Depends(get_db),
 ) -> TemplateVersionResponse:
-    version = TemplateQueryService(db).get_version(actor, version_id)
+    queries = TemplateQueryService(db)
+    version = queries.get_version(actor, version_id)
+    existing_draft = None
+    if is_org_admin(actor) and version.status != "draft":
+        draft = queries.latest_draft(version.template_id)
+        if draft is not None:
+            existing_draft = {"version_id": draft.id, "version_no": draft.version_no}
     return TemplateVersionResponse.model_validate(
-        {**version.to_dict(), "revision_token": concurrency_token(version)}
+        {**version.to_dict(), "revision_token": concurrency_token(version), "existing_draft": existing_draft}
     )
 
 

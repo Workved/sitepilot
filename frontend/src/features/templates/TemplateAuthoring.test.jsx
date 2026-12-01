@@ -221,6 +221,44 @@ describe("Phase 2 template authoring entry", () => {
     }));
   });
 
+  it("Edit on the current published version clones it into a new draft and opens the editor", async () => {
+    const nextDraft = { ...published, version_id: "version-next", version_no: 2, status: "draft", is_current_published: false, published_at: null };
+    templatesApi.cloneVersion.mockResolvedValue({ ...nextDraft, source_version_id: published.version_id });
+    templatesApi.getVersion.mockImplementation(versionId => Promise.resolve(versionId === nextDraft.version_id ? nextDraft : published));
+    renderPage("admin");
+    await openPublishedDetails();
+    fireEvent.click(screen.getByRole("button", { name: /^edit$/i }));
+    await waitFor(() => expect(templatesApi.cloneVersion).toHaveBeenCalledWith("version-published", { change_note: "Edited from version 1." }));
+    expect(await screen.findByTestId("template-draft-editor")).toBeInTheDocument();
+  });
+
+  it("Edit continues the template's existing draft instead of starting another", async () => {
+    const openDraft = { ...published, version_id: "version-open", version_no: 3, status: "draft", is_current_published: false, published_at: null };
+    templatesApi.getVersion.mockImplementation(versionId => Promise.resolve(versionId === openDraft.version_id
+      ? openDraft
+      : { ...published, existing_draft: { version_id: openDraft.version_id, version_no: 3 } }));
+    renderPage();
+    await openPublishedDetails();
+    fireEvent.click(screen.getByRole("button", { name: /continue draft v3/i }));
+    expect(await screen.findByTestId("template-draft-editor")).toBeInTheDocument();
+    expect(templatesApi.cloneVersion).not.toHaveBeenCalled();
+  });
+
+  it("does not offer Edit to a Project Manager", async () => {
+    renderPage("project_manager");
+    await openPublishedDetails();
+    expect(screen.queryByRole("button", { name: /^edit$/i })).not.toBeInTheDocument();
+  });
+
+  it("keeps the published view when Edit fails, and says why", async () => {
+    templatesApi.cloneVersion.mockRejectedValue(new Error("The template changed concurrently. Retry."));
+    renderPage();
+    await openPublishedDetails();
+    fireEvent.click(screen.getByRole("button", { name: /^edit$/i }));
+    expect(await screen.findByText("The template changed concurrently. Retry.")).toBeInTheDocument();
+    expect(screen.queryByTestId("template-draft-editor")).not.toBeInTheDocument();
+  });
+
   it("opens the draft editor entry without exposing mutation controls on published versions", async () => {
     templatesApi.list.mockResolvedValue(page([draft]));
     templatesApi.getVersion.mockResolvedValue(draft);
