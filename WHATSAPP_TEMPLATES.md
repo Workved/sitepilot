@@ -218,65 +218,70 @@ SiteOps: {{1}} set a target for task {{2}} on project {{3}}: finish by {{4}}. Op
 
 ---
 
-## 11. `siteops_welcome_staff`
+## 11-13. Welcome messages (created through the API, 2026-12-01)
 
-Sent to a new Admin or Internal Employee when they are added in User
-Management. Draft wording - final copy to be designed.
+These three differ from #1-#10: each has a **header**, **footer** and
+(for staff) a **button**. `*text*` is WhatsApp bold. They were created with
+the Graph API rather than by hand; to recreate one, use exactly this.
 
-**Body**
+| Setting | Value (all three) |
+|---|---|
+| Category | Utility |
+| Language | English (`en`) |
+| Header | Text: `Welcome to Workved SiteOps` |
+| Footer | `Workved SiteOps` |
 
-```
-Hi {{1}}, welcome to Workved SiteOps! You have been added as {{2}}. Sign in at the SiteOps portal with {{3}} using Google or the password your Admin gives you.
-```
+### 11. `siteops_welcome_staff`
 
-| Variable | Field | Sample |
-|---|---|---|
-| `{{1}}` | Name | Priya Sharma |
-| `{{2}}` | Role | Internal Employee |
-| `{{3}}` | Login email | priya@workved.com |
-
----
-
-## 12. `siteops_welcome_login`
-
-Sent to a new **Project Manager or Supervisor**. Same body as #11, plus a
-button that opens a one-time page where they choose their password (works
-once, for 7 days).
-
-**Body**
+New Admin or Internal Employee.
 
 ```
-Hi {{1}}, welcome to Workved SiteOps! You have been added as {{2}}. Your login email is {{3}}. Tap below to set your password, or sign in with Google using the same email.
+Hi {{1}} 👋
+
+Your Workved SiteOps account has been created. You've been added as *{{2}}*.
+
+*Account email:* {{3}}
+
+Use the button below to open SiteOps with this email.
 ```
 
-| Variable | Field | Sample |
+Button: Visit website, **static**, `Open SiteOps` -> `https://sitepilot-brown.vercel.app/`
+
+### 12. `siteops_welcome_login`
+
+New **Project Manager or Supervisor**.
+
+```
+Hi {{1}} 👋
+
+Your Workved SiteOps account has been created. You've been added as *{{2}}*.
+
+*Account email:* {{3}}
+
+Tap *Set up account* below to finish setting up your account. The link works once and expires in 7 days.
+```
+
+Button: Visit website, **dynamic**, `Set up account` ->
+`https://sitepilot-brown.vercel.app/?view=account-setup&token={{1}}`
+(the code fills `{{1}}` with the one-time token).
+
+| Variable (#11, #12) | Field | Sample |
 |---|---|---|
 | `{{1}}` | Name | Priya Sharma |
 | `{{2}}` | Role | Project Manager |
-| `{{3}}` | Login email | priya@workved.com |
+| `{{3}}` | Account email | priya@workved.com |
 
-**Button** - add one *Call to action -> Visit website* button:
+### 13. `siteops_welcome_vendor`
 
-| Setting | Value |
-|---|---|
-| Button text | Set password |
-| URL type | **Dynamic** |
-| URL | `<FRONTEND_URL>/?view=account-setup&token={{1}}` (the Render `FRONTEND_URL`, e.g. `https://siteops.example.com/?view=account-setup&token={{1}}`) |
-| Sample | `abc123` |
-
-The code fills in the `{{1}}` at the end of the URL with the one-time token.
-
----
-
-## 13. `siteops_welcome_vendor`
-
-Sent to a vendor contact when a vendor is created (to its contact person) or a
-contact is added in Communication Hub. No login - vendors don't sign in.
-
-**Body**
+A vendor's contact person when the vendor is created, or a contact added in
+Communication Hub. No button - vendors don't sign in.
 
 ```
-Hi {{1}}, welcome to Workved SiteOps! {{2}} is now registered with us. You will get task assignments, reminders and updates from Workved on this number.
+Hi {{1}} 👋
+
+*{{2}}* is now registered as a vendor partner with Workved.
+
+You'll receive task assignments, schedule reminders and site updates on this number. Please save it so you don't miss them.
 ```
 
 | Variable | Field | Sample |
@@ -284,11 +289,18 @@ Hi {{1}}, welcome to Workved SiteOps! {{2}} is now registered with us. You will 
 | `{{1}}` | Contact name | Ravi Kumar |
 | `{{2}}` | Vendor company | Electrical Co |
 
+**Avoid the words "password" and "login" in these.** The first version used
+them and Meta rejected both staff templates as INCORRECT_CATEGORY: it treats
+password/login messages as Authentication, which only allows fixed one-time
+code templates. The set-password page itself (behind the button) can say
+anything.
+
 **Turning #11-#13 on:** once all three are approved, set
-`WELCOME_WHATSAPP_ENABLED=true` on Render. Until then nothing is sent, so
-nobody gets a late welcome. Keep the wording clearly about the account so
-Meta keeps them in **Utility** - welcome copy that reads promotional gets
-moved to Marketing.
+`WELCOME_WHATSAPP_ENABLED=true` on Render. Until then nothing is sent. If the
+site moves off `sitepilot-brown.vercel.app`, the button URLs must be edited in
+Meta (which sends them back for review).
+
+---
 
 ## Notes
 
