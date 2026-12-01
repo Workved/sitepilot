@@ -47,6 +47,9 @@ class TemplateSpec:
     meta_template_name: str
     language: str
     variable_order: tuple[str, ...]
+    # Field rendered into the template's first URL button (the dynamic
+    # suffix after the URL fixed in Meta), or None for no button.
+    url_button_field: str | None = None
 
     @property
     def is_placeholder(self) -> bool:
@@ -291,8 +294,18 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
     "target.set": TemplateSpec(
         "target_set", "en", ("set_by", "task_label", "project_name", "target_date"),
     ),
+    # Welcome messages (app.services.welcome_messages; WHATSAPP_TEMPLATES.md
+    # #11-#13). PM/Supervisor get the set-password button, its token minted
+    # at send time (app.services.account_setup), never stored in the payload.
     "user.created": TemplateSpec(
-        "TBD_user_created", "en", ("user_id", "name"),
+        "siteops_welcome_staff", "en", ("name", "role_label", "email"),
+    ),
+    "user.created_with_login": TemplateSpec(
+        "siteops_welcome_login", "en", ("name", "role_label", "email"),
+        url_button_field="setup_token",
+    ),
+    "vendor_contact.created": TemplateSpec(
+        "siteops_welcome_vendor", "en", ("contact_name", "vendor_name"),
     ),
     "user.offboarded": TemplateSpec(
         "TBD_user_offboarded", "en", ("user_id", "name"),
@@ -361,23 +374,30 @@ def render_components(spec: TemplateSpec, payload: dict) -> list[dict]:
     `components` list `MetaCloudApiAdapter._build_body` already reads off
     `payload["components"]`, but nothing has ever populated until now).
 
-    A spec with no `variable_order` (e.g. `DEFAULT_TEMPLATE`) returns no
-    components at all - Meta rejects a body component with an empty
-    `parameters` list for a template that has no placeholders.
+    A spec with no `variable_order` (e.g. `DEFAULT_TEMPLATE`) gets no body
+    component - Meta rejects a body component with an empty `parameters`
+    list for a template that has no placeholders. A spec with a
+    `url_button_field` also gets a URL-button component for button 0.
 
     Meta also rejects an empty-string parameter, so an optional field that
     is missing or blank (a `reason` on a normal status change, `remarks` on
     an approval) is sent as `EMPTY_PARAMETER_TEXT` instead, and a parameter
     may not contain new lines, tabs or more than four spaces in a row
     (error 132018), so those are collapsed to single spaces."""
-    if not spec.variable_order:
-        return []
-    return [
-        {
+    components: list[dict] = []
+    if spec.variable_order:
+        components.append({
             "type": "body",
             "parameters": [{"type": "text", "text": _parameter_text(payload.get(key))} for key in spec.variable_order],
-        }
-    ]
+        })
+    if spec.url_button_field:
+        components.append({
+            "type": "button",
+            "sub_type": "url",
+            "index": "0",
+            "parameters": [{"type": "text", "text": _parameter_text(payload.get(spec.url_button_field))}],
+        })
+    return components
 
 
 EMPTY_PARAMETER_TEXT = "-"

@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     # on it (`target_set` template, WHATSAPP_TEMPLATES.md #10). Off until Meta
     # approves the template.
     target_whatsapp_enabled: bool = False
+    # Welcome messages for new staff and vendor contacts (`siteops_welcome_*`
+    # templates, WHATSAPP_TEMPLATES.md #11-#13). Off until Meta approves them -
+    # while off, nothing is emitted, so no welcome is sent late in bulk.
+    welcome_whatsapp_enabled: bool = False
     evidence_retention_months: int = 6
     # Once a day: this is housekeeping against a 6-month window, not a
     # time-sensitive path - polling more often than daily costs a query for

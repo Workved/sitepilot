@@ -114,11 +114,12 @@ from app.execution_models import (
 )
 from app.models import EmployeeProfile, User, UserRole
 from app.project_models import V2ProjectMembership
+from app.services.account_setup import mint_token
 from app.services.message_templates import TemplateSpec, render_components, resolve
 from app.services.task_approval import TaskApprovalService
 from app.services.task_lifecycle import latest_submitter_user_id
 from app.services.whatsapp_template_fields import template_fields
-from app.vendor_models import ProjectVendor, TaskVendorAssignment, V2VendorContact
+from app.vendor_models import ProjectVendor, TaskVendorAssignment, V2Vendor, V2VendorContact
 
 logger = logging.getLogger(__name__)
 
@@ -882,7 +883,23 @@ class MessageDispatchService:
             # `.accepted`/`.declined` events - those are unaffected by this
             # branch and keep notifying Admin exactly as today.
             recipients.extend(self._resolve_command_actor_recipient(event))
+        elif event.aggregate_type == "vendor_contact":
+            # `vendor_contact.created` (welcome): the contact just added, and
+            # nobody else. A blacklisted vendor's contacts are not welcomed.
+            contact = self.db.get(V2VendorContact, event.aggregate_id)
+            vendor = self.db.get(V2Vendor, contact.vendor_id) if contact is not None else None
+            if contact is not None and vendor is not None and vendor.status != "blacklisted":
+                recipients.append(self._contact_recipient(contact))
         return recipients
+
+    def _send_time_fields(self, event: OutboxEvent, spec: TemplateSpec) -> dict:
+        """Template fields that must not be stored and so are made per send
+        attempt: the welcome message's one-time set-password token. Each
+        attempt mints a new token, which revokes the previous unused one."""
+        fields = template_fields(self.db, event.payload or {})
+        if spec.url_button_field == "setup_token":
+            fields["setup_token"] = mint_token(self.db, uuid.UUID((event.payload or {})["user_id"]))
+        return fields
 
     # ---- delivery -----------------------------------------------------
 
@@ -978,7 +995,7 @@ class MessageDispatchService:
         # mutating `event.payload` itself - the outbox row's payload is the
         # durable record of what happened; `components` is dispatch-time
         # rendering derived from it, not part of that record.
-        components = render_components(spec, template_fields(self.db, event.payload or {}))
+        components = render_components(spec, self._send_time_fields(event, spec))
         send_payload = {**(event.payload or {}), "components": components, "language_code": spec.language}
 
         delivery.provider = getattr(self.adapter, "provider_name", "sandbox")

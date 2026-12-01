@@ -1,6 +1,6 @@
 # WhatsApp Starter Templates
 
-The 8 templates to create in **WhatsApp Manager -> Message templates -> Create template**.
+The templates to create in **WhatsApp Manager -> Message templates -> Create template**.
 The code (`backend/app/services/message_templates.py`) sends exactly these names and
 fields, so copy them exactly.
 
@@ -217,6 +217,78 @@ SiteOps: {{1}} set a target for task {{2}} on project {{3}}: finish by {{4}}. Op
 | `{{4}}` | Target date | 28 Nov 2026 |
 
 ---
+
+## 11. `siteops_welcome_staff`
+
+Sent to a new Admin or Internal Employee when they are added in User
+Management. Draft wording - final copy to be designed.
+
+**Body**
+
+```
+Hi {{1}}, welcome to Workved SiteOps! You have been added as {{2}}. Sign in at the SiteOps portal with {{3}} using Google or the password your Admin gives you.
+```
+
+| Variable | Field | Sample |
+|---|---|---|
+| `{{1}}` | Name | Priya Sharma |
+| `{{2}}` | Role | Internal Employee |
+| `{{3}}` | Login email | priya@workved.com |
+
+---
+
+## 12. `siteops_welcome_login`
+
+Sent to a new **Project Manager or Supervisor**. Same body as #11, plus a
+button that opens a one-time page where they choose their password (works
+once, for 7 days).
+
+**Body**
+
+```
+Hi {{1}}, welcome to Workved SiteOps! You have been added as {{2}}. Your login email is {{3}}. Tap below to set your password, or sign in with Google using the same email.
+```
+
+| Variable | Field | Sample |
+|---|---|---|
+| `{{1}}` | Name | Priya Sharma |
+| `{{2}}` | Role | Project Manager |
+| `{{3}}` | Login email | priya@workved.com |
+
+**Button** - add one *Call to action -> Visit website* button:
+
+| Setting | Value |
+|---|---|
+| Button text | Set password |
+| URL type | **Dynamic** |
+| URL | `<FRONTEND_URL>/?view=account-setup&token={{1}}` (the Render `FRONTEND_URL`, e.g. `https://siteops.example.com/?view=account-setup&token={{1}}`) |
+| Sample | `abc123` |
+
+The code fills in the `{{1}}` at the end of the URL with the one-time token.
+
+---
+
+## 13. `siteops_welcome_vendor`
+
+Sent to a vendor contact when a vendor is created (to its contact person) or a
+contact is added in Communication Hub. No login - vendors don't sign in.
+
+**Body**
+
+```
+Hi {{1}}, welcome to Workved SiteOps! {{2}} is now registered with us. You will get task assignments, reminders and updates from Workved on this number.
+```
+
+| Variable | Field | Sample |
+|---|---|---|
+| `{{1}}` | Contact name | Ravi Kumar |
+| `{{2}}` | Vendor company | Electrical Co |
+
+**Turning #11-#13 on:** once all three are approved, set
+`WELCOME_WHATSAPP_ENABLED=true` on Render. Until then nothing is sent, so
+nobody gets a late welcome. Keep the wording clearly about the account so
+Meta keeps them in **Utility** - welcome copy that reads promotional gets
+moved to Marketing.
 
 ## Notes
 

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "./api/client";
 import { authApi } from "./api/authApi";
+import { AccountSetupPage } from "./features/auth/AccountSetupPage";
 import { LoginPage } from "./features/auth/LoginPage";
 import { Dashboard } from "./features/dashboard/Dashboard";
 import { stripAuthParams } from "./lib/route";
@@ -15,8 +16,16 @@ function initialAuthError() {
   return params.get("error_description")?.replaceAll("+", " ") || "Sign-in with Google failed. Try again, or contact your administrator.";
 }
 
+// The WhatsApp welcome message's set-password link: ?view=account-setup&token=...
+function initialSetupToken() {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("view") === "account-setup" ? params.get("token") || "" : "";
+}
+
 function App() {
   const [user, setUser] = useState(null);
+  const [setupToken, setSetupToken] = useState(initialSetupToken);
+  const [loginNotice, setLoginNotice] = useState({ message: "", email: "" });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(initialAuthError);
   // Local-only "sign in as any local test account" shortcut - the backend
@@ -110,8 +119,15 @@ function App() {
     setUser(null);
   }
 
+  function finishAccountSetup(email) {
+    window.history.replaceState({}, "", window.location.pathname);
+    setSetupToken("");
+    if (email) setLoginNotice({ message: `Password set. Sign in with ${email} and your new password.`, email });
+  }
+
+  if (setupToken) return <AccountSetupPage token={setupToken} onDone={finishAccountSetup}/>;
   if (loading && !user) return <main className="grid min-h-screen place-items-center bg-canvas text-sm text-slate-500">Opening secure workspace…</main>;
-  if (!user) return <LoginPage onGoogle={loginWithGoogle} onPassword={loginWithPassword} error={error} devLoginEnabled={devLoginEnabled} onDevLogin={loginAsDev}/>;
+  if (!user) return <LoginPage onGoogle={loginWithGoogle} onPassword={loginWithPassword} error={error} message={error ? "" : loginNotice.message} defaultEmail={loginNotice.email} devLoginEnabled={devLoginEnabled} onDevLogin={loginAsDev}/>;
   return <Dashboard initialUser={user} onLogout={logout}/>;
 }
 
