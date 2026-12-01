@@ -103,17 +103,17 @@ class ProjectRoleChangeApprovalApiTests(unittest.TestCase):
             table.create(self.engine)
 
         # The partial unique index on siteops_v2.project_memberships is a
-        # raw-SQL migration artifact (202608020005_..._role_changes.sql),
+        # raw-SQL migration artifact (202612010001_v2_multiple_pm_supervisor.sql),
         # not part of the SQLAlchemy model's __table_args__ - so
         # Table.create() above does not create it. SQLite supports the
         # same partial-index syntax as Postgres, so we create the exact
-        # index here to exercise the real DB-level constraint the
-        # migration adds, independent of any application-level check.
+        # index here: a project may have several PMs/Supervisors, but the
+        # same person never holds the same role twice at once.
         with self.engine.begin() as conn:
             conn.execute(text(
-                "create unique index siteops_v2.uq_v2_project_memberships_one_active_role "
-                "on project_memberships(project_id, project_role) "
-                "where ends_at is null and project_role in ('project_manager', 'site_supervisor')"
+                "create unique index siteops_v2.uq_v2_project_memberships_active_person_role "
+                "on project_memberships(project_id, project_role, employee_id) "
+                "where ends_at is null"
             ))
 
         self.Session = sessionmaker(bind=self.engine, expire_on_commit=False)
@@ -607,42 +607,24 @@ class ProjectRoleChangeApprovalApiTests(unittest.TestCase):
 
     # ---- DB-level partial unique index -------------------------------------
 
-    def test_db_level_partial_unique_index_rejects_second_active_pm(self):
-        """Integration: independent of and in addition to
-        ProjectRoleChangeService/assign_membership's own application-level
-        checks, a direct second active `project_manager` membership row
-        insert at the model/DB level is rejected by the partial unique
-        index created in this test's setUp (mirroring
-        uq_v2_project_memberships_one_active_role from the U6 migration)."""
+    def test_db_level_index_allows_a_second_active_pm_but_not_the_same_person_twice(self):
         project = self.create_draft()
-        other_pm_employee_id = self.employee_id_for(REPLACEMENT_PM_ID)
-
-        with self.Session() as session:
-            second_active_pm = V2ProjectMembership(
+        with self.Session.begin() as session:
+            session.add(V2ProjectMembership(
                 project_id=uuid.UUID(project["id"]),
-                employee_id=other_pm_employee_id,
+                employee_id=self.employee_id_for(REPLACEMENT_PM_ID),
                 project_role="project_manager",
                 assigned_by=ADMIN_ID,
-                assignment_reason="Attempting to bypass the application-level check.",
-            )
-            session.add(second_active_pm)
-            with self.assertRaises(IntegrityError):
-                session.commit()
-            session.rollback()
-
-    def test_db_level_partial_unique_index_rejects_second_active_supervisor(self):
-        project = self.create_draft()
-        other_supervisor_employee_id = self.employee_id_for(REPLACEMENT_SUPERVISOR_ID)
-
+                assignment_reason="A second Project Manager.",
+            ))
         with self.Session() as session:
-            second_active_supervisor = V2ProjectMembership(
+            session.add(V2ProjectMembership(
                 project_id=uuid.UUID(project["id"]),
-                employee_id=other_supervisor_employee_id,
-                project_role="site_supervisor",
+                employee_id=self.employee_id_for(PM_ID),
+                project_role="project_manager",
                 assigned_by=ADMIN_ID,
-                assignment_reason="Attempting to bypass the application-level check.",
-            )
-            session.add(second_active_supervisor)
+                assignment_reason="The same PM again.",
+            ))
             with self.assertRaises(IntegrityError):
                 session.commit()
             session.rollback()
@@ -757,7 +739,8 @@ class ProjectRoleChangeApprovalApiTests(unittest.TestCase):
         below confirms no `project.member_added` event leaked through.
         """
         project = self.create_draft()
-        replacement_id = self.employee_id_for(REPLACEMENT_PM_ID)
+        # The race now is the same PM being added twice at once.
+        replacement_id = self.employee_id_for(PM_ID)
 
         with patch("app.routes.projects_v2.active_memberships", return_value=[]):
             self.act_as_admin()
@@ -773,6 +756,99 @@ class ProjectRoleChangeApprovalApiTests(unittest.TestCase):
             ).all()
             self.assertEqual(events, [])
 
+
+    # ---- several PMs and Supervisors -----------------------------------------
+
+    def _active(self, project_id, role):
+        with self.Session() as session:
+            return list(session.scalars(
+                select(V2ProjectMembership).where(
+                    V2ProjectMembership.project_id == uuid.UUID(project_id),
+                    V2ProjectMembership.project_role == role,
+                    V2ProjectMembership.ends_at.is_(None),
+                ).order_by(V2ProjectMembership.starts_at)
+            ).all())
+
+    def _add(self, project_id, user_id, role):
+        return self.client.post(
+            f"/api/v2/projects/{project_id}/memberships",
+            json={"employee_id": str(self.employee_id_for(user_id)), "project_role": role, "reason": "Adding to the team."},
+        )
+
+    def test_admin_adds_a_second_pm_and_supervisor_on_an_active_project_straight_away(self):
+        project = self.create_draft()
+        self.act_as_admin()
+        self.activate(project["id"])
+        self.assertEqual(self._add(project["id"], REPLACEMENT_PM_ID, "project_manager").status_code, 200)
+        self.assertEqual(self._add(project["id"], REPLACEMENT_SUPERVISOR_ID, "site_supervisor").status_code, 200)
+        # Nobody was ended and no approval request was created.
+        self.assertEqual(len(self._active(project["id"], "project_manager")), 2)
+        self.assertEqual(len(self._active(project["id"], "site_supervisor")), 2)
+        with self.Session() as session:
+            self.assertEqual(session.scalars(select(ProjectRoleChange)).all(), [])
+        # Adding the same person again changes nothing.
+        self.assertEqual(self._add(project["id"], REPLACEMENT_PM_ID, "project_manager").status_code, 200)
+        self.assertEqual(len(self._active(project["id"], "project_manager")), 2)
+
+    def test_a_pm_still_cannot_add_another_pm(self):
+        project = self.create_draft()
+        self.act_as_pm()
+        self.assertEqual(self._add(project["id"], REPLACEMENT_PM_ID, "project_manager").status_code, 403)
+
+    def test_one_of_several_pms_can_be_removed_on_an_active_project_but_not_the_last(self):
+        project = self.create_draft()
+        self.act_as_admin()
+        self.activate(project["id"])
+        self._add(project["id"], REPLACEMENT_PM_ID, "project_manager")
+        first, second = self._active(project["id"], "project_manager")
+        removed = self.client.post(
+            f"/api/v2/projects/{project['id']}/memberships/{first.id}/end", json={"reason": "Moved to another site."},
+        )
+        self.assertEqual(removed.status_code, 200, removed.text)
+        last = self.client.post(
+            f"/api/v2/projects/{project['id']}/memberships/{second.id}/end", json={"reason": "Leaving too."},
+        )
+        self.assertEqual(last.status_code, 409)
+        self.assertIn("only Project Manager", last.json()["detail"])
+        self.assertEqual([item.id for item in self._active(project["id"], "project_manager")], [second.id])
+
+    def test_replacing_one_of_several_pms_needs_and_ends_only_the_named_one(self):
+        third_pm = uuid.UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb7")
+        with self.Session.begin() as session:
+            session.add(User(id=third_pm, name="Third PM", email="pm3@example.com", role=UserRole.project_manager, active=True))
+            session.flush()
+            session.add(EmployeeProfile(user_id=third_pm, employee_code="PM-003", designation="PM", availability="available"))
+        project = self.create_draft()
+        self.act_as_admin()
+        self.activate(project["id"])
+        self._add(project["id"], REPLACEMENT_PM_ID, "project_manager")
+        holders = {item.employee_id: item for item in self._active(project["id"], "project_manager")}
+        first = holders[self.employee_id_for(PM_ID)]
+        second = holders[self.employee_id_for(REPLACEMENT_PM_ID)]
+
+        unnamed = self.client.post(f"/api/v2/projects/{project['id']}/role-changes", json={
+            "role_type": "project_manager", "replacement_employee_id": str(self.employee_id_for(third_pm)), "reason": "Swap.",
+        })
+        self.assertEqual(unnamed.status_code, 422)
+        self.assertIn("Choose who is being replaced", unnamed.json()["detail"])
+
+        already = self.client.post(f"/api/v2/projects/{project['id']}/role-changes", json={
+            "role_type": "project_manager", "replacement_employee_id": str(self.employee_id_for(REPLACEMENT_PM_ID)),
+            "previous_membership_id": str(first.id), "reason": "Swap.",
+        })
+        self.assertEqual(already.status_code, 409)
+
+        request = self.client.post(f"/api/v2/projects/{project['id']}/role-changes", json={
+            "role_type": "project_manager", "replacement_employee_id": str(self.employee_id_for(third_pm)),
+            "previous_membership_id": str(second.id), "reason": "Swap.",
+        })
+        self.assertEqual(request.status_code, 200, request.text)
+        self.assertEqual(request.json()["previous_name"], "PM Replacement")
+        self.act_as_admin(SECOND_ADMIN_ID, "Second Admin")
+        approved = self.client.post(f"/api/v2/projects/{project['id']}/role-changes/{request.json()['id']}/approve")
+        self.assertEqual(approved.status_code, 200, approved.text)
+        remaining = {item.employee_id for item in self._active(project["id"], "project_manager")}
+        self.assertEqual(remaining, {first.employee_id, self.employee_id_for(third_pm)})
 
 if __name__ == "__main__":
     unittest.main()

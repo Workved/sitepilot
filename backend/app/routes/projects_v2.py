@@ -174,11 +174,15 @@ def role_change_json(db: Session, change: ProjectRoleChange) -> dict:
         replacement_name = None
     else:
         replacement_name = "Unknown employee"
+    previous = db.get(V2ProjectMembership, change.previous_membership_id) if change.previous_membership_id else None
+    previous_profile = db.get(EmployeeProfile, previous.employee_id) if previous else None
+    previous_user = db.get(User, previous_profile.user_id) if previous_profile else None
     return {
         "id": str(change.id),
         "project_id": str(change.project_id),
         "role_type": change.role_type,
         "previous_membership_id": str(change.previous_membership_id) if change.previous_membership_id else None,
+        "previous_name": previous_user.name if previous_user else None,
         "replacement_employee_id": str(change.replacement_employee_id) if change.replacement_employee_id else None,
         "replacement_name": replacement_name,
         "change_type": change.change_type,
@@ -302,15 +306,13 @@ def assign_membership(db: Session, project: V2Project, employee_id: uuid.UUID, p
     current = active_memberships(db, project.id, project_role)
     if any(item.employee_id == employee_id for item in current):
         return next(item for item in current if item.employee_id == employee_id)
-    now = datetime.now(timezone.utc)
+    # A project can have any number of PMs and Supervisors: adding one never
+    # ends anyone else. Replacing a specific person is the role-change flow.
     before = [membership_json(db, item) for item in current]
-    if project_role in ACCOUNTABLE_ROLES:
-        for item in current:
-            item.ends_at = now
     membership = V2ProjectMembership(project_id=project.id, employee_id=employee_id, project_role=project_role, assigned_by=actor.id, assignment_reason=clean_required(reason, "Assignment reason"))
     db.add(membership)
     db.flush()
-    add_audit(db, actor, project, "PROJECT_ROLE_REASSIGNED" if current else "PROJECT_ROLE_ASSIGNED", reason.strip(), {"memberships": before}, {"membership": membership_json(db, membership)}, "project_membership", membership.id)
+    add_audit(db, actor, project, "PROJECT_ROLE_ASSIGNED", reason.strip(), {"memberships": before}, {"membership": membership_json(db, membership)}, "project_membership", membership.id)
     # U3 (WhatsApp gate workflow): emit in the same transaction as the
     # membership row itself, so the caller's IntegrityError -> 409 rollback
     # (see assign_membership's callers) also rolls back this event, same
@@ -378,12 +380,15 @@ def create_project(payload: ProjectCreateIn, actor: User = Depends(require_roles
             raise HTTPException(409, f"{user.name} is currently unavailable and cannot receive a new project assignment.")
         return user, profile
 
-    _pm_user, pm_profile = resolve_accountable_user(
-        payload.project_manager_user_id, UserRole.project_manager, "Project Manager"
-    )
-    _supervisor_user, supervisor_profile = resolve_accountable_user(
-        payload.supervisor_user_id, UserRole.supervisor, "Supervisor"
-    )
+    if not payload.project_manager_ids:
+        raise HTTPException(422, "Select at least one Project Manager.")
+    if not payload.supervisor_ids:
+        raise HTTPException(422, "Select at least one Supervisor.")
+    pm_people = [resolve_accountable_user(item, UserRole.project_manager, "Project Manager") for item in payload.project_manager_ids]
+    supervisor_people = [resolve_accountable_user(item, UserRole.supervisor, "Supervisor") for item in payload.supervisor_ids]
+    # Old and new id forms (user id / employee-profile id) can name the same person twice.
+    pm_people = list({profile.id: (user, profile) for user, profile in pm_people}.values())
+    supervisor_people = list({profile.id: (user, profile) for user, profile in supervisor_people}.values())
 
     code = clean_optional(payload.code)
     if code:
@@ -413,18 +418,13 @@ def create_project(payload: ProjectCreateIn, actor: User = Depends(require_roles
         db.add_all([
             V2ProjectMembership(
                 project_id=project.id,
-                employee_id=pm_profile.id,
-                project_role="project_manager",
+                employee_id=profile.id,
+                project_role=project_role,
                 assigned_by=actor.id,
                 assignment_reason=assignment_reason,
-            ),
-            V2ProjectMembership(
-                project_id=project.id,
-                employee_id=supervisor_profile.id,
-                project_role="site_supervisor",
-                assigned_by=actor.id,
-                assignment_reason=assignment_reason,
-            ),
+            )
+            for project_role, people in (("project_manager", pm_people), ("site_supervisor", supervisor_people))
+            for _user, profile in people
         ])
         db.flush()
         # Tasks, dependencies and gates are a deterministic copy of the
@@ -445,8 +445,10 @@ def create_project(payload: ProjectCreateIn, actor: User = Depends(require_roles
             "Draft project created from published template reference; task snapshot generated automatically.",
             after={
                 **project_snapshot(project),
-                "project_manager_user_id": str(_pm_user.id),
-                "supervisor_user_id": str(_supervisor_user.id),
+                "project_manager_user_id": str(pm_people[0][0].id),
+                "supervisor_user_id": str(supervisor_people[0][0].id),
+                "project_manager_user_ids": [str(user.id) for user, _profile in pm_people],
+                "supervisor_user_ids": [str(user.id) for user, _profile in supervisor_people],
                 "generated_task_count": task_result["generated_task_count"],
                 "generated_dependency_count": dependency_result["generated_dependency_count"],
                 "generated_gate_count": gate_result["generated_gate_count"],
@@ -828,27 +830,16 @@ def set_membership(project_id: uuid.UUID, payload: ProjectMembershipIn, actor: U
     allowed = (payload.project_role == "project_manager" and is_org_admin(actor)) or (payload.project_role == "site_supervisor" and (is_org_admin(actor) or is_pm)) or (payload.project_role == "internal_employee" and (is_org_admin(actor) or is_pm or is_supervisor))
     if not allowed:
         raise HTTPException(403, "You do not have permission to assign this project role.")
-    if payload.project_role in ACCOUNTABLE_ROLES and project.status == "active":
-        # U6: on an ACTIVE project, PM/Supervisor changes go through the
-        # two-step request/approval flow (BR-007) instead of taking
-        # immediate effect. Draft-phase team setup (before activation)
-        # stays on the immediate path below, unchanged from pre-U6
-        # behavior - BR-007's reassignment rules govern live execution,
-        # not initial project setup, and several existing tests
-        # (test_activate_rejects_when_accountable_role_missing,
-        # test_activation_without_active_pm_or_supervisor_is_rejected_...)
-        # rely on freely ending/reassigning an accountable role while the
-        # project is still draft.
-        change = ProjectRoleChangeService(db).request_role_change(
-            project.id, payload.project_role, payload.employee_id, payload.reason, actor,
-        )
-        return role_change_json(db, change)
+    # Adding a PM or Supervisor takes effect straight away, on draft and
+    # active projects alike: it removes nobody, so there is nothing to
+    # approve. Replacing a named person still goes through the role-change
+    # request/approval flow (POST /{project_id}/role-changes).
     membership = assign_membership(db, project, payload.employee_id, payload.project_role, payload.reason, actor)
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, "This project role already has an active assignment.") from exc
+        raise HTTPException(409, "This person already holds this role on the project.") from exc
     return membership_json(db, membership)
 
 
@@ -864,17 +855,16 @@ def end_membership(project_id: uuid.UUID, membership_id: uuid.UUID, payload: Pro
     if not allowed:
         raise HTTPException(403, "You do not have permission to end this project assignment.")
     if project.status == "active" and membership.project_role in ACCOUNTABLE_ROLES:
-        # U6: on an ACTIVE project, an accountable role can no longer be
-        # ended directly - it must go through a role-change request naming
-        # a replacement, approved via
-        # POST /{project_id}/role-changes/{change_id}/approve, which
-        # atomically ends this membership and starts the replacement.
-        # Draft-phase projects keep the pre-U6 direct-end behavior (see
-        # matching note in set_membership above).
-        raise HTTPException(
-            409,
-            "A PM or Supervisor cannot be ended directly on an active project - request a replacement via the role change flow.",
-        )
+        # An active project always keeps at least one PM and one Supervisor.
+        # Removing one of several is direct; the last one can only leave
+        # through the role-change flow (replace, or vacate with approval).
+        others = [item for item in active_memberships(db, project.id, membership.project_role) if item.id != membership.id]
+        if not others:
+            raise HTTPException(
+                409,
+                "This is the project's only " + ("Project Manager" if membership.project_role == "project_manager" else "Supervisor")
+                + ". Add another first, or request a replacement.",
+            )
     before = membership_json(db, membership)
     membership.ends_at = datetime.now(timezone.utc)
     add_audit(db, actor, project, "PROJECT_ROLE_ENDED", payload.reason.strip(), before, membership_json(db, membership), "project_membership", membership.id)
@@ -884,16 +874,14 @@ def end_membership(project_id: uuid.UUID, membership_id: uuid.UUID, payload: Pro
 
 @router.post("/{project_id}/role-changes")
 def create_role_change_request(project_id: uuid.UUID, payload: ProjectRoleChangeRequestIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Dedicated request endpoint for U6's two-step PM/Supervisor
-    reassignment flow (BR-007). POST /{project_id}/memberships also routes
-    PM/Supervisor role assignments here (see set_membership above) so both
-    the legacy membership-assignment path and this explicit endpoint reach
-    the same gated flow."""
+    """Request to replace (or vacate) one named PM/Supervisor (BR-007).
+    Adding another PM/Supervisor is not a change request: that is
+    POST /{project_id}/memberships, which takes effect straight away."""
     if payload.role_type not in ACCOUNTABLE_ROLES:
         raise HTTPException(422, "Only project_manager or site_supervisor role changes go through this flow.")
     change = ProjectRoleChangeService(db).request_role_change(
         project_id, payload.role_type, payload.replacement_employee_id, payload.reason, actor,
-        change_type=payload.change_type,
+        change_type=payload.change_type, previous_membership_id=payload.previous_membership_id,
     )
     return role_change_json(db, change)
 

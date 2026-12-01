@@ -73,17 +73,19 @@ def projects_overview(
     projects = list(db.scalars(select(V2Project).order_by(V2Project.name.asc())).all())
     service = ProjectVisibilityService(db)
 
-    pm_name_by_project = dict(
-        db.execute(
-            select(V2ProjectMembership.project_id, User.name)
-            .join(EmployeeProfile, EmployeeProfile.id == V2ProjectMembership.employee_id)
-            .join(User, User.id == EmployeeProfile.user_id)
-            .where(
-                V2ProjectMembership.project_role == "project_manager",
-                V2ProjectMembership.ends_at.is_(None),
-            )
-        ).all()
-    )
+    # A project can have several PMs: show them all, first assigned first.
+    pm_name_by_project: dict = {}
+    for project_id, name in db.execute(
+        select(V2ProjectMembership.project_id, User.name)
+        .join(EmployeeProfile, EmployeeProfile.id == V2ProjectMembership.employee_id)
+        .join(User, User.id == EmployeeProfile.user_id)
+        .where(
+            V2ProjectMembership.project_role == "project_manager",
+            V2ProjectMembership.ends_at.is_(None),
+        )
+        .order_by(V2ProjectMembership.starts_at)
+    ).all():
+        pm_name_by_project[project_id] = f"{pm_name_by_project[project_id]}, {name}" if project_id in pm_name_by_project else name
 
     results = []
     for project in projects:

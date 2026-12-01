@@ -2,6 +2,7 @@ import { Check, ChevronDown, ChevronsUpDown, Search } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Pill, Popover } from "../../../components/ui";
 import { initials, relativeAge } from "../../../utils/format";
+import { roleNames } from "../../../utils/projectTeam";
 
 const statusTone = { draft: "gray", active: "green", on_hold: "orange", completed: "blue", archived: "gray" };
 const statusLabel = value => value.replace("_", " ");
@@ -68,7 +69,7 @@ function progressFor(project, summary) {
 
 function ProjectRow({ project, summary, attentionCount, active, showStatus, onOpen }) {
   const age = relativeAge(summary?.last_activity_at);
-  const pm = project.memberships?.find(item => item.project_role === "project_manager")?.name;
+  const pm = roleNames(project.memberships, "project_manager");
   const progress = progressFor(project, summary);
   return <button
     type="button"

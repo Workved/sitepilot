@@ -17,6 +17,7 @@ import { projectsApi } from "../../../api/projectsApi";
 import { TaskVendorDelegationForm } from "./TaskVendorDelegationForm";
 import { TaskScheduleCard } from "./TaskScheduleCard";
 import { targetsApi } from "../../../api/targetsApi";
+import { roleNames } from "../../../utils/projectTeam";
 
 // This is the single source of truth for what a task's detail looks like and
 // which controls it offers, shared by every role-specific execution view
@@ -221,11 +222,11 @@ function resolveActorName(project, id, key = "user_id") {
 // Supervisor membership genuinely doesn't, which is a data problem worth
 // flagging distinctly from "nobody's working on this specific task."
 function primaryResponsible(project) {
-  const supervisor = (project?.memberships || []).find(member => member.project_role === "site_supervisor" && !member.ends_at);
-  return supervisor ? { name: supervisor.name } : null;
+  const name = roleNames(project?.memberships, "site_supervisor");
+  return name ? { name } : null;
 }
 function projectManagerName(project) {
-  return (project?.memberships || []).find(member => member.project_role === "project_manager" && !member.ends_at)?.name || null;
+  return roleNames(project?.memberships, "project_manager") || null;
 }
 
 // Turns the readiness engine's blocking reasons into the structured,

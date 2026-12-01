@@ -20,12 +20,29 @@ class ProjectCreateIn(BaseModel):
     description: str | None = None
     start_date: date = Field(validation_alias=AliasChoices("start_date", "proposed_start_date"))
     target_handover_date: date | None = None
-    project_manager_user_id: uuid.UUID = Field(
-        validation_alias=AliasChoices("project_manager_user_id", "pm_user_id")
+    # A project can have any number of PMs and Supervisors. Send the lists;
+    # the single fields are kept for older callers. Both are merged, in
+    # order, with duplicates dropped - see `project_manager_ids`.
+    project_manager_user_id: uuid.UUID | None = Field(
+        default=None, validation_alias=AliasChoices("project_manager_user_id", "pm_user_id")
     )
-    supervisor_user_id: uuid.UUID
+    supervisor_user_id: uuid.UUID | None = None
+    project_manager_user_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
+    supervisor_user_ids: list[uuid.UUID] = Field(default_factory=list, max_length=50)
     template_version_id: uuid.UUID
     assignment_reason: str | None = None
+
+    @staticmethod
+    def _merged(single: uuid.UUID | None, many: list[uuid.UUID]) -> list[uuid.UUID]:
+        return list(dict.fromkeys(([single] if single else []) + list(many)))
+
+    @property
+    def project_manager_ids(self) -> list[uuid.UUID]:
+        return self._merged(self.project_manager_user_id, self.project_manager_user_ids)
+
+    @property
+    def supervisor_ids(self) -> list[uuid.UUID]:
+        return self._merged(self.supervisor_user_id, self.supervisor_user_ids)
 
 
 class ProjectUpdateIn(BaseModel):
@@ -87,6 +104,9 @@ class ProjectRoleChangeRequestIn(BaseModel):
     # None for change_type="vacate" (empty the seat now, fill it later) -
     # required for "replacement". See ProjectRoleChangeService.request_role_change.
     replacement_employee_id: uuid.UUID | None = None
+    # Which current holder is replaced or removed. Needed once a role has
+    # more than one person; with exactly one holder it may be left out.
+    previous_membership_id: uuid.UUID | None = None
     change_type: str = "replacement"
     reason: str = Field(min_length=4)
 

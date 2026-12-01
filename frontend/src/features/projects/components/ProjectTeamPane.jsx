@@ -39,7 +39,9 @@ function AddTeamMemberForm({ project, user, references, onChanged }) {
 
   if (!assignableRoles.length || project.status === "completed" || project.status === "archived") return null;
 
-  const candidates = references[TEAM_ROLE_OPTIONS.find(option => option.value === role)?.referenceKey] || [];
+  // Anyone already holding this role on the project is left out.
+  const holding = new Set((project.memberships || []).filter(item => item.project_role === role).map(item => item.employee_id));
+  const candidates = (references[TEAM_ROLE_OPTIONS.find(option => option.value === role)?.referenceKey] || []).filter(candidate => !holding.has(candidate.employee_id));
 
   async function submit(event) {
     event.preventDefault();
@@ -48,7 +50,7 @@ function AddTeamMemberForm({ project, user, references, onChanged }) {
     setNotice(null);
     try {
       const result = await projectsApi.setMembership(project.id, { employee_id: employeeId, project_role: role, reason });
-      setNotice(result.status ? "Replacement request submitted - pending approval." : "Added to the project team.");
+      setNotice(result.status ? "Request submitted - pending approval." : "Added to the project team.");
       setEmployeeId("");
       setReason("");
       await onChanged();
@@ -61,7 +63,7 @@ function AddTeamMemberForm({ project, user, references, onChanged }) {
 
   return <section className="rounded-[20px] border border-line bg-white p-5">
     <h3 className="text-[15px] font-medium text-slate-950">Add team member</h3>
-    <p className="mt-0.5 text-[13px] text-slate-500">Accountable roles you replace go through an approval request.</p>
+    <p className="mt-0.5 text-[13px] text-slate-500">A project can have any number of Project Managers and Supervisors. Adding someone keeps everyone else; to swap a person out, use Replace next to their name.</p>
     <form onSubmit={submit} className="mt-4 grid gap-3 md:grid-cols-[170px_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
       <Field label="Role">
         <Select value={role} onChange={event => { setRole(event.target.value); setEmployeeId(""); }}>
@@ -85,14 +87,11 @@ function AddTeamMemberForm({ project, user, references, onChanged }) {
 }
 
 // Internal Employee can always be removed directly (subject to the actor
-// permission check the caller already applied). project_manager and
-// site_supervisor are the "accountable role" singularities (BR-004/BR-007):
-// end_membership itself only allows a direct end for them while the project
-// is draft or on_hold - once active, BR-007's replace/approve flow
-// (ProjectTeamReplaceModal, including its "Vacate now" option) is the only
-// path, so vacating a live project's accountable role is always audited via
-// a role-change record rather than silent. The caller only renders this for
-// a role/status combination end_membership will actually accept.
+// permission check the caller already applied). A PM or Supervisor can be
+// removed directly too, except the LAST one on an active project: that one
+// can only leave through the replace/approve flow (ProjectTeamReplaceModal,
+// including its "Vacate now" option). Mirrors end_membership's own rule; the
+// caller only renders this where end_membership will accept it.
 function RemoveMembershipModal({ project, membership, onClose, onChanged }) {
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
@@ -129,54 +128,46 @@ function RemoveMembershipModal({ project, membership, onClose, onChanged }) {
 }
 
 export function ProjectTeamPane({ project, references, user, onChanged }) {
-  const [replaceRole, setReplaceRole] = useState(null);
+  const [replacingMembership, setReplacingMembership] = useState(null);
   const [removingMembership, setRemovingMembership] = useState(null);
   const isAdmin = user.role === "admin" || user.role === "super_admin";
   const isPmOnProject = project.memberships?.some(item => item.project_role === "project_manager" && item.user_id === user.id);
   const isSupervisorOnProject = project.memberships?.some(item => item.project_role === "site_supervisor" && item.user_id === user.id);
-  const canRemoveInternalEmployee = (isAdmin || isPmOnProject || isSupervisorOnProject) && !["completed", "archived"].includes(project.status);
-  const pm = project.memberships?.find(item => item.project_role === "project_manager");
-  const supervisor = project.memberships?.find(item => item.project_role === "site_supervisor");
-  // Mirrors _require_hierarchy_actor (backend/app/services/project_role_change.py)
-  // exactly: PM replacement is Admin-only; Supervisor replacement is Admin
-  // or the project's own PM. U6: this two-step request/approval flow
-  // (BR-007) specifically governs replacement on ACTIVE projects - gating
-  // "Change" to draft-only left this unit's flow with no UI entry point
-  // once a project goes active.
-  const canReplace = {
-    project_manager: ["draft", "active"].includes(project.status) && isAdmin,
-    site_supervisor: ["draft", "active"].includes(project.status) && (isAdmin || isPmOnProject),
-  };
-  // Direct removal (no named replacement) works on draft AND on_hold
-  // projects - end_membership only rejects it when project.status ===
-  // "active" (see backend/app/routes/projects_v2.py). On an active project,
-  // vacating still requires the audited role-change flow below (via
-  // "Change" -> "Vacate now"), even with no replacement named. Same
-  // hierarchy as canReplace otherwise.
-  const canRemoveAccountableRole = {
-    project_manager: ["draft", "on_hold"].includes(project.status) && isAdmin,
-    site_supervisor: ["draft", "on_hold"].includes(project.status) && (isAdmin || isPmOnProject),
-  };
-
+  const closed = ["completed", "archived"].includes(project.status);
+  const canRemoveInternalEmployee = (isAdmin || isPmOnProject || isSupervisorOnProject) && !closed;
   const members = project.memberships || [];
+  const holders = role => members.filter(item => item.project_role === role);
+  // Mirrors the backend's hierarchy (set_membership / _require_hierarchy_actor):
+  // PMs are managed by Admin only; Supervisors by Admin or the project's PM.
+  const canManage = {
+    project_manager: isAdmin,
+    site_supervisor: isAdmin || isPmOnProject,
+  };
+  // Replace (request + approval) is for draft and active projects.
+  const canReplace = item => canManage[item.project_role] && ["draft", "active"].includes(project.status);
+  // Direct removal: always on draft/on hold; on an active project only while
+  // someone else still holds the role (end_membership refuses the last one).
+  const canRemoveAccountable = item => canManage[item.project_role] && !closed
+    && (project.status !== "active" || holders(item.project_role).length > 1);
+
+  const summary = [
+    ["Creator", [project.creator?.name || project.created_by_name || "—"], false],
+    ["Project Managers", holders("project_manager").map(item => item.name), true],
+    ["Supervisors", holders("site_supervisor").map(item => item.name), true],
+  ];
 
   return <div className="grid gap-5">
     <PaneHeader title="Team" description="Who is accountable for this project, and everyone else working on it."/>
 
     <section className="grid gap-3 md:grid-cols-3">
-      {[
-        ["Creator", project.creator?.name || project.created_by_name || "—", null],
-        ["Project Manager", pm?.name || "Not assigned", "project_manager"],
-        ["Supervisor", supervisor?.name || "Not assigned", "site_supervisor"],
-      ].map(([label, value, changeRole]) => {
-        const missing = value === "Not assigned";
+      {summary.map(([label, names, accountable]) => {
+        const missing = accountable && !names.length;
         return <article key={label} className="flex items-center gap-3 rounded-[20px] border border-line bg-white p-4">
-          <span className={`grid size-11 shrink-0 place-items-center rounded-xl text-sm font-medium ${missing ? "bg-orange-50 text-orange-800" : "bg-blue-50 text-blue-800"}`}>{missing ? "?" : initials(value)}</span>
+          <span className={`grid size-11 shrink-0 place-items-center rounded-xl text-sm font-medium ${missing ? "bg-orange-50 text-orange-800" : "bg-blue-50 text-blue-800"}`}>{missing ? "?" : names.length > 1 ? names.length : initials(names[0])}</span>
           <div className="min-w-0 flex-1">
             <p className="text-xs text-slate-500">{label}</p>
-            <h4 className={`truncate text-[15px] ${missing ? "text-orange-800" : "text-slate-950"}`}>{value}</h4>
+            <h4 className={`truncate text-[15px] ${missing ? "text-orange-800" : "text-slate-950"}`} title={names.join(", ")}>{missing ? "Not assigned" : names.join(", ")}</h4>
           </div>
-          {changeRole && canReplace[changeRole] && <Button size="sm" variant="secondary" onClick={() => setReplaceRole(changeRole)}>Change</Button>}
         </article>;
       })}
     </section>
@@ -194,8 +185,9 @@ export function ProjectTeamPane({ project, references, user, onChanged }) {
             <span className="block truncate text-xs text-slate-500">{item.designation || item.employee_code}</span>
           </div>
           <span className="hidden shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700 sm:inline">{roleLabel[item.project_role]}</span>
-          {item.project_role === "internal_employee" && canRemoveInternalEmployee && <Button size="sm" variant="ghost" className="!text-rose-700 hover:!bg-rose-50" onClick={() => setRemovingMembership(item)}>Remove</Button>}
-          {canRemoveAccountableRole[item.project_role] && <Button size="sm" variant="ghost" className="!text-rose-700 hover:!bg-rose-50" onClick={() => setRemovingMembership(item)}>Remove</Button>}
+          {item.project_role === "internal_employee" && canRemoveInternalEmployee && <Button size="sm" variant="ghost" className="!text-rose-700 hover:!bg-rose-50" aria-label={`Remove ${item.name}`} onClick={() => setRemovingMembership(item)}>Remove</Button>}
+          {item.project_role !== "internal_employee" && canReplace(item) && <Button size="sm" variant="secondary" aria-label={`Replace ${item.name}`} onClick={() => setReplacingMembership(item)}>Replace</Button>}
+          {item.project_role !== "internal_employee" && canRemoveAccountable(item) && <Button size="sm" variant="ghost" className="!text-rose-700 hover:!bg-rose-50" aria-label={`Remove ${item.name}`} onClick={() => setRemovingMembership(item)}>Remove</Button>}
         </li>)}
         {!members.length && <li className="px-5 py-6 text-sm text-slate-500">Nobody is assigned to this project yet.</li>}
       </ul>
@@ -205,7 +197,7 @@ export function ProjectTeamPane({ project, references, user, onChanged }) {
 
     <PendingRoleChangesPanel projectId={project.id} user={user} onChanged={onChanged}/>
 
-    {replaceRole && <ProjectTeamReplaceModal project={project} role={replaceRole} references={references} hasCurrentHolder={Boolean(replaceRole === "project_manager" ? pm : supervisor)} onClose={() => setReplaceRole(null)} onChanged={onChanged}/>}
+    {replacingMembership && <ProjectTeamReplaceModal project={project} membership={replacingMembership} references={references} onClose={() => setReplacingMembership(null)} onChanged={onChanged}/>}
     {removingMembership && <RemoveMembershipModal project={project} membership={removingMembership} onClose={() => setRemovingMembership(null)} onChanged={onChanged}/>}
   </div>;
 }

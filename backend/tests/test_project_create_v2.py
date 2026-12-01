@@ -220,6 +220,43 @@ class DraftProjectCreateApiTests(unittest.TestCase):
             actions = set(session.scalars(select(V2AuditEvent.action)))
             self.assertIn("PROJECT_TASKS_GENERATED", actions)
 
+    def _add_person(self, role: UserRole, code: str) -> uuid.UUID:
+        user_id = uuid.uuid4()
+        with self.Session.begin() as session:
+            session.add(User(id=user_id, name=code, email=f"{code.lower()}@example.com", role=role, active=True))
+            session.flush()
+            session.add(EmployeeProfile(user_id=user_id, employee_code=code, designation=code, availability="available"))
+        return user_id
+
+    def test_create_with_several_pms_and_supervisors_assigns_them_all(self):
+        pm_two = self._add_person(UserRole.project_manager, "PM-002")
+        sup_two = self._add_person(UserRole.supervisor, "SUP-002")
+        sup_three = self._add_person(UserRole.supervisor, "SUP-003")
+        response = self.client.post("/api/v2/projects", json=self.payload(
+            pm_user_id=None, supervisor_user_id=None,
+            project_manager_user_ids=[str(PM_ID), str(pm_two)],
+            # A repeated id is assigned once.
+            supervisor_user_ids=[str(SUPERVISOR_ID), str(sup_two), str(sup_three), str(sup_two)],
+        ))
+        self.assertEqual(response.status_code, 201, response.text)
+        roles = [item["project_role"] for item in response.json()["memberships"]]
+        self.assertEqual(roles.count("project_manager"), 2)
+        self.assertEqual(roles.count("site_supervisor"), 3)
+        with self.Session() as session:
+            audit = session.scalar(select(V2AuditEvent).where(V2AuditEvent.action == "PROJECT_CREATED"))
+            self.assertEqual(audit.after_json["project_manager_user_ids"], [str(PM_ID), str(pm_two)])
+            self.assertEqual(len(audit.after_json["supervisor_user_ids"]), 3)
+
+    def test_create_needs_at_least_one_pm_and_one_supervisor(self):
+        no_pm = self.client.post("/api/v2/projects", json=self.payload(pm_user_id=None))
+        self.assertEqual(no_pm.status_code, 422)
+        self.assertIn("Project Manager", no_pm.text)
+        no_supervisor = self.client.post("/api/v2/projects", json=self.payload(supervisor_user_id=None, supervisor_user_ids=[]))
+        self.assertEqual(no_supervisor.status_code, 422)
+        self.assertIn("Supervisor", no_supervisor.text)
+        with self.Session() as session:
+            self.assertEqual(session.scalar(select(func.count()).select_from(V2Project)), 0)
+
     def test_create_is_atomic_when_the_template_has_no_tasks(self):
         """A template with no tasks is rejected outright rather than leaving a
         project that can never be activated."""

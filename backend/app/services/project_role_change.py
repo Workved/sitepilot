@@ -9,8 +9,10 @@ audited request/approval flow:
   Does NOT touch `V2ProjectMembership` - a pending record never affects
   who is currently accountable (BR-004's derived-accountability model
   reads only active membership rows).
-- `approve_role_change`: atomically ends the previous active membership
-  (if any) for that role on the project and, for a "replacement" change,
+- `approve_role_change`: atomically ends the one membership the request
+  named (`previous_membership_id`, if still active) - a project can have
+  several PMs/Supervisors, so never "whoever holds the role" - and, for a
+  "replacement" change,
   starts the replacement - reusing the same "end prior active membership
   in the same transaction" shape `assign_membership()`
   (`backend/app/routes/projects_v2.py`) already uses for immediate
@@ -108,14 +110,31 @@ class ProjectRoleChangeService:
             raise HTTPException(403, "Only the project's PM, or an Admin, can request or approve a Supervisor replacement.")
         raise HTTPException(422, "Unknown project role.")
 
-    def _active_membership(self, project_id: uuid.UUID, role_type: str) -> V2ProjectMembership | None:
-        return self.db.scalar(
+    def _active_memberships(self, project_id: uuid.UUID, role_type: str) -> list[V2ProjectMembership]:
+        return list(self.db.scalars(
             select(V2ProjectMembership).where(
                 V2ProjectMembership.project_id == project_id,
                 V2ProjectMembership.project_role == role_type,
                 V2ProjectMembership.ends_at.is_(None),
-            )
-        )
+            ).order_by(V2ProjectMembership.starts_at)
+        ).all())
+
+    def _target_membership(
+        self, project_id: uuid.UUID, role_type: str, previous_membership_id: uuid.UUID | None,
+    ) -> V2ProjectMembership | None:
+        """The holder a change replaces or removes. A role can have several
+        people, so the request names one; with exactly one holder it may be
+        left out, and with none (a vacant role being filled) there is none."""
+        holders = self._active_memberships(project_id, role_type)
+        label = role_type.replace("_", " ")
+        if previous_membership_id is not None:
+            match = next((item for item in holders if item.id == previous_membership_id), None)
+            if match is None:
+                raise HTTPException(422, f"That person is no longer an active {label} on this project.")
+            return match
+        if len(holders) > 1:
+            raise HTTPException(422, f"This project has more than one {label}. Choose who is being replaced.")
+        return holders[0] if holders else None
 
     def _require_eligible_replacement(self, role_type: str, employee_id: uuid.UUID) -> EmployeeProfile:
         expected_role = ROLE_TO_USER_ROLE[role_type]
@@ -167,6 +186,7 @@ class ProjectRoleChangeService:
         actor: User,
         change_type: str = "replacement",
         reason_detail: str | None = None,
+        previous_membership_id: uuid.UUID | None = None,
     ) -> ProjectRoleChange:
         project = self._require_access(project_id, actor)
 
@@ -185,13 +205,13 @@ class ProjectRoleChangeService:
 
         self._require_hierarchy_actor(project, role_type, actor)
 
-        current = self._active_membership(project.id, role_type)
+        current = self._target_membership(project.id, role_type, previous_membership_id)
         if change_type == "vacate":
             if current is None:
                 raise HTTPException(422, f"There is no active {role_type.replace('_', ' ')} to vacate.")
         else:
             self._require_eligible_replacement(role_type, replacement_employee_id)
-            if current is not None and current.employee_id == replacement_employee_id:
+            if any(item.employee_id == replacement_employee_id for item in self._active_memberships(project.id, role_type)):
                 raise HTTPException(409, "This employee already holds this project role.")
 
         pending = self.db.scalar(
@@ -272,7 +292,19 @@ class ProjectRoleChangeService:
             self._require_eligible_replacement(change.role_type, change.replacement_employee_id)
 
         now = datetime.now(timezone.utc)
-        current = self._active_membership(project.id, change.role_type)
+        # End exactly the person this request named - never "whoever holds
+        # the role", since a role can have several people now.
+        current = None
+        if change.previous_membership_id is not None:
+            previous = self.db.get(V2ProjectMembership, change.previous_membership_id)
+            if previous is not None and previous.ends_at is None:
+                current = previous
+        if not is_vacate and any(
+            item.employee_id == change.replacement_employee_id
+            for item in self._active_memberships(project.id, change.role_type)
+            if current is None or item.id != current.id
+        ):
+            raise HTTPException(409, "This employee already holds this project role.")
         if is_vacate and current is None:
             # Only reachable if the seat was somehow vacated another way
             # while this request sat pending - request_role_change already
@@ -323,7 +355,7 @@ class ProjectRoleChangeService:
             self.db.commit()
         except IntegrityError as exc:
             self.db.rollback()
-            raise HTTPException(409, "This project role already has an active assignment.") from exc
+            raise HTTPException(409, "This employee already holds this project role.") from exc
 
         self.db.refresh(result_membership)
         return result_membership

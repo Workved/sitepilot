@@ -16,7 +16,10 @@ vi.mock("./components/ProjectWorkspace", () => ({
 }));
 
 const references = {
-  project_managers: [{ employee_id: "employee-pm", user_id: "user-pm", name: "Priya Manager", designation: "Project Manager" }],
+  project_managers: [
+    { employee_id: "employee-pm", user_id: "user-pm", name: "Priya Manager", designation: "Project Manager" },
+    { employee_id: "employee-pm-2", user_id: "user-pm-2", name: "Rohan Manager", designation: "Project Manager" },
+  ],
   supervisors: [{ employee_id: "employee-supervisor", user_id: "user-supervisor", name: "Sameer Supervisor", designation: "Site Supervisor" }],
   internal_employees: [],
 };
@@ -54,8 +57,8 @@ function fillForm() {
   fireEvent.change(screen.getByLabelText("Client"), { target: { value: "Acme India" } });
   fireEvent.change(screen.getByLabelText("Location"), { target: { value: "Lower Parel, Mumbai" } });
   fireEvent.change(screen.getByLabelText("Proposed start date"), { target: { value: "2026-08-10" } });
-  fireEvent.change(screen.getByLabelText("Project Manager"), { target: { value: "user-pm" } });
-  fireEvent.change(screen.getByLabelText("Supervisor"), { target: { value: "user-supervisor" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /Priya Manager/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Sameer Supervisor/ }));
   fireEvent.change(screen.getByLabelText("Published template version"), { target: { value: "version-published" } });
 }
 
@@ -98,8 +101,10 @@ describe("Admin draft project creation", () => {
 
   it("renders active role selectors and published template options", async () => {
     await openForm();
-    expect(screen.getByRole("option", { name: /Priya Manager/ })).toHaveValue("user-pm");
-    expect(screen.getByRole("option", { name: /Sameer Supervisor/ })).toHaveValue("user-supervisor");
+    expect(screen.getByRole("group", { name: "Project Managers" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Priya Manager/ })).toHaveAttribute("value", "user-pm");
+    expect(screen.getByRole("checkbox", { name: /Rohan Manager/ })).toHaveAttribute("value", "user-pm-2");
+    expect(screen.getByRole("checkbox", { name: /Sameer Supervisor/ })).toHaveAttribute("value", "user-supervisor");
     expect(screen.getByRole("option", { name: /Workved 45-Day Template.*Current/ })).toHaveValue("version-published");
   });
 
@@ -123,11 +128,30 @@ describe("Admin draft project creation", () => {
       client_name: "Acme India",
       site_address: "Lower Parel, Mumbai",
       start_date: "2026-08-10",
-      project_manager_user_id: "user-pm",
-      supervisor_user_id: "user-supervisor",
+      project_manager_user_ids: ["user-pm"],
+      supervisor_user_ids: ["user-supervisor"],
       template_version_id: "version-published",
     }));
     expect(await screen.findByTestId("opened-project")).toHaveTextContent("project-created");
+  });
+
+  it("assigns several Project Managers at once, and needs at least one of each role", async () => {
+    projectsApi.create.mockResolvedValue(createdProject());
+    projectsApi.list.mockResolvedValueOnce([]).mockResolvedValue([createdProject()]);
+    await openForm();
+    fillForm();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Sameer Supervisor/ }));
+    fireEvent.click(screen.getByRole("button", { name: /create draft/i }));
+    expect(await screen.findByText("Select at least one Supervisor.")).toBeInTheDocument();
+    expect(projectsApi.create).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /Sameer Supervisor/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Rohan Manager/ }));
+    fireEvent.click(screen.getByRole("button", { name: /create draft/i }));
+    await waitFor(() => expect(projectsApi.create).toHaveBeenCalledWith(expect.objectContaining({
+      project_manager_user_ids: ["user-pm", "user-pm-2"],
+      supervisor_user_ids: ["user-supervisor"],
+    })));
   });
 
   it("derives the handover date from the start date and template duration", async () => {
