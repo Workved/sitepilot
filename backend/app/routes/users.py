@@ -22,6 +22,7 @@ from app.services.supabase_auth import (
     admin_find_user_by_email,
     admin_update_user,
 )
+from app.services.welcome_messages import emit_user_welcome
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -226,13 +227,7 @@ def invite_user(payload: UserInviteIn, actor: User = Depends(require_roles(UserR
         if password:
             created_identity_id = set_login_password(db, user, password)
             add_event(db, user, actor, "PASSWORD_SET", "Email and password sign-in set by an administrator.")
-        OutboxService(db).emit(
-            event_type="user.created",
-            aggregate_type="user",
-            aggregate_id=user.id,
-            payload={"user_id": str(user.id), "name": user.name},
-            idempotency_key=f"user:{user.id}:user.created",
-        )
+        emit_user_welcome(db, user)
         db.commit()
     except SupabaseAuthError as exc:
         db.rollback()

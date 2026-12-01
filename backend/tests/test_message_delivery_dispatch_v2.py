@@ -531,7 +531,6 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
         "project_external_approval.declined": {
             "approval_id": "a1", "project_id": "p1", "response": "declined", "note": "ok",
         },
-        "user.created": {"user_id": "u1", "name": "Field Hand"},
         "user.offboarded": {"user_id": "u1", "name": "Field Hand"},
         "gate_confirmation.accepted": {"actor_user_id": "u1", "gate_name": "NOC", "project_name": "Futurex"},
         "gate_confirmation.declined": {"actor_user_id": "u1", "gate_name": "NOC", "project_name": "Futurex"},
@@ -1763,8 +1762,8 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
         self.assertEqual(len(inventory), len(TEMPLATE_REGISTRY))
         tbd_entries = [item for item in inventory if item["status"] == "placeholder_tbd"]
         configured_entries = [item for item in inventory if item["status"] == "configured"]
-        self.assertEqual(len(tbd_entries), 16)
-        self.assertEqual(len(configured_entries), len(TEMPLATE_REGISTRY) - 16)
+        self.assertEqual(len(tbd_entries), 15)
+        self.assertEqual(len(configured_entries), len(TEMPLATE_REGISTRY) - 15)
         for item in tbd_entries:
             self.assertTrue(item["meta_template_name"].startswith("TBD_"))
 

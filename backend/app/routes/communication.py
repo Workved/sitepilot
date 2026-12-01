@@ -49,6 +49,7 @@ from app.services.vendor_feedback import (
     reviewer_role,
     work_history,
 )
+from app.services.welcome_messages import emit_vendor_contact_welcome
 from app.vendor_models import (
     ProjectVendor,
     V2CapabilityCategory,
@@ -481,12 +482,15 @@ def update_contractor(vendor_id: uuid.UUID, payload: ContractorProfileIn, actor:
 
 @router.post("/contacts")
 def create_contact(payload: VendorContactIn, actor: User = Depends(require_roles(*MANAGER_ROLES)), db: Session = Depends(get_db)):
-    if not db.get(V2Vendor, payload.vendor_id):
+    vendor = db.get(V2Vendor, payload.vendor_id)
+    if not vendor:
         raise HTTPException(404, "Contractor not found.")
     if payload.is_primary:
         db.query(V2VendorContact).filter(V2VendorContact.vendor_id == payload.vendor_id).update({V2VendorContact.is_primary: False})
     contact = V2VendorContact(**payload.model_dump())
     db.add(contact)
+    db.flush()
+    emit_vendor_contact_welcome(db, contact, vendor)
     db.commit()
     return {"id": str(contact.id)}
 

@@ -19,7 +19,8 @@ from app.database import get_db
 from app.models import User, UserRole
 from app.schemas.requests import VendorIn
 from app.services.serializers import public_vendor
-from app.vendor_models import ProjectVendor, TaskVendorAssignment, V2Vendor
+from app.services.welcome_messages import emit_vendor_contact_welcome
+from app.vendor_models import ProjectVendor, TaskVendorAssignment, V2Vendor, V2VendorContact
 
 router = APIRouter(prefix="/api/vendors", tags=["vendors"])
 
@@ -33,8 +34,26 @@ def create_vendor(payload: VendorIn, actor: User = Depends(require_roles(UserRol
     data.pop("category", None)
     vendor = V2Vendor(**data, created_by=actor.id)
     db.add(vendor)
+    db.flush()
+    # WhatsApp only reaches vendor contacts (message_deliveries keys on
+    # one), so the contact person entered here becomes the primary contact
+    # - otherwise a new vendor gets no WhatsApp at all, welcome or task.
+    contact = V2VendorContact(
+        vendor_id=vendor.id,
+        name=vendor.contact_person,
+        phone=vendor.phone,
+        whatsapp=vendor.whatsapp,
+        is_primary=True,
+    )
+    db.add(contact)
+    db.flush()
+    emit_vendor_contact_welcome(db, contact, vendor)
     db.commit()
     return public_vendor(vendor)
+
+
+def _contact_fields(name: str | None, phone: str | None, whatsapp: str | None) -> tuple:
+    return ((name or "").strip(), phone or None, whatsapp or None)
 
 
 @router.put("/{vendor_id}")
@@ -42,10 +61,21 @@ def update_vendor(vendor_id: uuid.UUID, payload: VendorIn, _: User = Depends(req
     vendor = db.get(V2Vendor, vendor_id)
     if not vendor:
         raise HTTPException(404, "Vendor not found.")
+    primary = db.scalar(select(V2VendorContact).where(
+        V2VendorContact.vendor_id == vendor_id, V2VendorContact.is_primary.is_(True),
+    ))
+    # Keep the primary contact in step with the vendor's contact details,
+    # but only while they still match - a primary contact someone edited in
+    # Communication Hub is theirs, not overwritten from here.
+    in_step = primary is not None and _contact_fields(primary.name, primary.phone, primary.whatsapp) == _contact_fields(vendor.contact_person, vendor.phone, vendor.whatsapp)
     for key, value in payload.model_dump().items():
         if key == "category":
             continue
         setattr(vendor, key, value)
+    if in_step:
+        primary.name = vendor.contact_person
+        primary.phone = vendor.phone
+        primary.whatsapp = vendor.whatsapp
     db.commit()
     return public_vendor(vendor)
 

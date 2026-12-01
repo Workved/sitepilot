@@ -51,6 +51,10 @@ services:
       # Targets WhatsApp alert ("target_set", WHATSAPP_TEMPLATES.md #10).
       - key: TARGET_WHATSAPP_ENABLED
         sync: false
+      # Welcome messages for new staff and vendor contacts
+      # (WHATSAPP_TEMPLATES.md #11-#13).
+      - key: WELCOME_WHATSAPP_ENABLED
+        sync: false
       - key: DOUBLETICK_API_KEY
         sync: false
       - key: DOUBLETICK_FROM_NUMBER

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import uuid
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.auth import current_user
+from app.config import settings
 from app.database import get_db
 from app.execution_models import OutboxEvent
 from app.models import EmployeeProfile, User, UserAccountEvent, UserRole
@@ -75,17 +77,21 @@ class UserInviteOutboxEmissionTests(unittest.TestCase):
         with self.Session() as session:
             return list(session.scalars(select(OutboxEvent)).all())
 
-    def test_inviting_a_user_emits_one_user_created_event(self):
+    def _invite(self, role: UserRole, email: str = "new-employee@example.com", code: str = "EMP100"):
         response = self.client.post("/api/users/invite", json={
             "name": "New Employee",
-            "email": "new-employee@example.com",
+            "email": email,
             "phone": "+919876543210",
-            "role": UserRole.internal_employee.value,
-            "employee_code": "EMP100",
+            "role": role.value,
+            "employee_code": code,
             "designation": "Site Engineer",
         })
         self.assertEqual(response.status_code, 200, response.text)
-        new_user_id = uuid.UUID(response.json()["id"])
+        return uuid.UUID(response.json()["id"])
+
+    def test_inviting_a_user_emits_one_welcome_event(self):
+        with patch.object(settings, "welcome_whatsapp_enabled", True):
+            new_user_id = self._invite(UserRole.internal_employee)
 
         events = self._outbox_events()
         self.assertEqual(len(events), 1)
@@ -93,8 +99,29 @@ class UserInviteOutboxEmissionTests(unittest.TestCase):
         self.assertEqual(emitted.event_type, "user.created")
         self.assertEqual(emitted.aggregate_type, "user")
         self.assertEqual(emitted.aggregate_id, new_user_id)
-        self.assertEqual(emitted.payload, {"user_id": str(new_user_id), "name": "New Employee"})
+        self.assertEqual(emitted.payload, {
+            "user_id": str(new_user_id),
+            "name": "New Employee",
+            "email": "new-employee@example.com",
+            "role_label": "Internal Employee",
+        })
         self.assertEqual(emitted.status, "pending")
+
+    def test_project_managers_and_supervisors_get_the_welcome_with_a_login_link(self):
+        with patch.object(settings, "welcome_whatsapp_enabled", True):
+            self._invite(UserRole.project_manager, "pm@example.com", "PM100")
+            self._invite(UserRole.supervisor, "sup@example.com", "SUP100")
+
+        events = self._outbox_events()
+        self.assertEqual([e.event_type for e in events], ["user.created_with_login"] * 2)
+        # The one-time token is minted at send time, never kept in the outbox.
+        for emitted in events:
+            self.assertNotIn("setup_token", emitted.payload)
+
+    def test_no_welcome_is_emitted_while_welcome_messages_are_switched_off(self):
+        with patch.object(settings, "welcome_whatsapp_enabled", False):
+            self._invite(UserRole.project_manager)
+        self.assertEqual(self._outbox_events(), [])
 
 
 if __name__ == "__main__":

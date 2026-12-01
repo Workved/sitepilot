@@ -87,7 +87,7 @@ function DevLoginPanel({ onDevLogin }) {
   </div>;
 }
 
-function PasswordForm({ onPassword }) {
+function PasswordForm({ onPassword, defaultEmail = "" }) {
   const [busy, setBusy] = useState(false);
   async function submit(event) {
     event.preventDefault();
@@ -101,19 +101,19 @@ function PasswordForm({ onPassword }) {
     }
   }
   return <form onSubmit={submit} className="grid gap-3">
-    <Field label="Email" htmlFor="login-email"><Input id="login-email" name="email" type="email" autoComplete="username" placeholder="name@company.com" required/></Field>
+    <Field label="Email" htmlFor="login-email"><Input id="login-email" name="email" type="email" autoComplete="username" placeholder="name@company.com" defaultValue={defaultEmail} required/></Field>
     <Field label="Password" htmlFor="login-password"><Input id="login-password" name="password" type="password" autoComplete="current-password" required/></Field>
     <Button type="submit" size="lg" loading={busy}>Sign in</Button>
   </form>;
 }
 
-export function LoginPage({ onGoogle, onPassword, error, message, devLoginEnabled = false, onDevLogin }) {
+export function LoginPage({ onGoogle, onPassword, error, message, defaultEmail, devLoginEnabled = false, onDevLogin }) {
   return <AuthShell eyebrow="Welcome back" title="Sign in to SiteOps" subtitle="Use the Google account or the email and password your administrator set up for you.">
     <div className="mt-8 grid gap-5">
       <GoogleButton onClick={onGoogle}/>
       {onPassword && <>
         <div className="flex items-center gap-3 text-xs font-bold text-slate-500"><span className="h-px flex-1 bg-slate-200"/>or<span className="h-px flex-1 bg-slate-200"/></div>
-        <PasswordForm onPassword={onPassword}/>
+        <PasswordForm key={defaultEmail} onPassword={onPassword} defaultEmail={defaultEmail}/>
       </>}
       <Notice error={error} message={message}/>
       <p className="text-center text-[13px] leading-5 text-slate-500">New here? Ask your Admin or Super Admin to add you in User Management - you'll be able to sign in the moment they do.</p>
