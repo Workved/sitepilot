@@ -74,9 +74,9 @@ describe("TaskVendorDelegationForm point person", () => {
     vendorAssignmentApi.listTaskVendorAssignments.mockResolvedValue([]);
     vendorAssignmentApi.delegateTask.mockResolvedValue({});
     render(<TaskVendorDelegationForm projectId="p1" task={task} user={{ role: "project_manager" }} onChanged={vi.fn()}/>);
-    fireEvent.change(await screen.findByLabelText("Delegate a mapped vendor"), { target: { value: "v1" } });
+    fireEvent.click(await screen.findByLabelText("Big Interiors"));
     fireEvent.change(screen.getByLabelText("Point person (optional)"), { target: { value: "c-ramesh" } });
-    fireEvent.click(screen.getByRole("button", { name: "Delegate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Assign vendor" }));
     await waitFor(() => expect(vendorAssignmentApi.delegateTask).toHaveBeenCalledWith("p1", "t1", { vendor_id: "v1", contact_id: "c-ramesh" }));
   });
 
@@ -89,8 +89,9 @@ describe("TaskVendorDelegationForm point person", () => {
     vendorAssignmentApi.setTaskPointPerson.mockResolvedValue({});
     render(<TaskVendorDelegationForm projectId="p1" task={task} user={{ role: "supervisor" }} onChanged={vi.fn()}/>);
     expect(await screen.findByRole("link", { name: "Call Ramesh" })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Delegate a mapped vendor")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    // With a vendor already on the task, the picker stays closed until asked for.
+    expect(screen.queryByText("Replace with")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Change$/ }));
     fireEvent.change(screen.getByLabelText("Point person"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(vendorAssignmentApi.setTaskPointPerson).toHaveBeenCalledWith("p1", "t1", "as1", null));

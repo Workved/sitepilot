@@ -1,4 +1,4 @@
-import { Pencil, UserMinus, UserRound } from "lucide-react";
+import { Pencil, Repeat, Truck, UserMinus, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { vendorAssignmentApi } from "../../../api/vendorAssignmentApi";
 import { Button, Field, Pill, Select, Textarea } from "../../../components/ui";
@@ -69,6 +69,7 @@ function PointPerson({ projectId, task, assignment, contacts, canChange, onChang
 }
 
 const STATUS_TONE = { pending_ack: "orange", acknowledged: "green", declined: "red" };
+const STATUS_LABEL = { pending_ack: "waiting for reply", acknowledged: "accepted", declined: "declined" };
 
 // Unassign a vendor from this one task (soft removal - ends_at on the
 // TaskVendorAssignment). The vendor stays mapped to the project.
@@ -107,20 +108,38 @@ function UnassignVendorControl({ projectId, task, assignment, onChanged }) {
   </div>;
 }
 
-// U2/U3: delegate a mapped vendor to this task (R3), then track its
-// acknowledgement/activity history alongside it. Delegation never touches
-// Task.lifecycle_status or Phase 1's accountable-Supervisor derivation - a
-// vendor assignment is purely additive information for this task.
-export function TaskVendorDelegationForm({ projectId, task, user, onChanged }) {
+// Does this vendor do the task's trade? Task phases are matched against a
+// vendor's trades (capability categories), as the server does. A task with
+// no phase, or a list without trade data, takes any vendor.
+export function vendorFitsTask(vendor, task) {
+  const phase = (task?.phase || "").trim().toLowerCase();
+  if (!phase || !Array.isArray(vendor.capability_categories)) return true;
+  return vendor.capability_categories.some(name => name.toLowerCase() === phase);
+}
+
+const isAdmin = user => ["admin", "super_admin"].includes(user?.role);
+export const canAssignVendors = (user, roles = []) =>
+  isAdmin(user) || roles.includes("project_manager") || roles.includes("site_supervisor") || ["project_manager", "supervisor"].includes(user?.role);
+
+// The vendor doing this task. A project can have several vendors of the
+// same trade (say five flooring vendors); this picks the one doing THIS
+// task, and only that vendor gets the task's WhatsApp messages (the
+// assignment and a reminder the day before). Admins, the PM and the
+// Supervisor assign, swap and unassign; the vendor stays on the project.
+// Delegation never touches Task.lifecycle_status or accountability.
+export function TaskVendorDelegationForm({ projectId, task, user, roles = [], onChanged }) {
   const [mappedVendors, setMappedVendors] = useState([]);
   const [assignments, setAssignments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [vendorId, setVendorId] = useState("");
   const [contactId, setContactId] = useState("");
+  const [picking, setPicking] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const canManage = ["admin", "super_admin", "project_manager"].includes(user?.role);
-  const canChangePointPerson = PEOPLE_MANAGER_ROLES.includes(user?.role);
+  const finished = ["completed", "cancelled"].includes(task.lifecycle_status);
+  const canManage = canAssignVendors(user, roles) && !finished;
+  const canChangePointPerson = PEOPLE_MANAGER_ROLES.includes(user?.role) || canAssignVendors(user, roles);
   const contactsByVendor = new Map(mappedVendors.map(v => [v.vendor_id, v.contacts || []]));
 
   async function load() {
@@ -131,75 +150,108 @@ export function TaskVendorDelegationForm({ projectId, task, user, onChanged }) {
         vendorAssignmentApi.listProjectVendors(projectId),
         vendorAssignmentApi.listTaskVendorAssignments(projectId, task.id),
       ]);
-      setMappedVendors(vendors);
-      setAssignments(taskAssignments);
+      setMappedVendors(vendors || []);
+      setAssignments(taskAssignments || []);
     } catch (caught) {
-      setError(caught?.message || "This task's vendor delegation could not be loaded.");
+      setError(caught?.message || "This task's vendor could not be loaded.");
     } finally {
       setLoading(false);
     }
   }
 
-  useEffect(() => { load(); }, [projectId, task.id]);
+  useEffect(() => { load(); }, [projectId, task.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function refresh() {
     await load();
-    await onChanged();
+    await onChanged?.();
   }
 
-  // A vendor with a live (pending_ack/acknowledged, not yet ended) assignment
-  // on this task isn't offered again - re-delegation only makes sense after
-  // a decline or an unassignment.
-  const liveVendorIds = new Set(assignments.filter(a => a.status !== "declined" && !a.ends_at).map(a => a.vendor_id));
-  const candidates = mappedVendors.filter(v => !liveVendorIds.has(v.vendor_id));
+  const live = assignments.filter(a => a.status !== "declined" && !a.ends_at);
+  const past = assignments.filter(a => a.status === "declined" || a.ends_at);
+  const liveVendorIds = new Set(live.map(a => a.vendor_id));
+  const offered = mappedVendors.filter(v => !liveVendorIds.has(v.vendor_id));
+  const fitting = offered.filter(v => vendorFitsTask(v, task));
+  const otherTrades = offered.length - fitting.length;
+  const phase = (task.phase || "").trim();
+  const replacing = live.length > 0;
+  const formOpen = canManage && (picking || !replacing);
 
-  async function delegate(event) {
+  async function assign(event) {
     event.preventDefault();
     setSubmitting(true);
     setError("");
     try {
-      await vendorAssignmentApi.delegateTask(projectId, task.id, { vendor_id: vendorId, contact_id: contactId || null });
+      await vendorAssignmentApi.delegateTask(projectId, task.id, { vendor_id: vendorId, contact_id: contactId || null, ...(replacing ? { replace: true } : {}) });
       setVendorId("");
       setContactId("");
+      setPicking(false);
       await refresh();
     } catch (caught) {
-      setError(caught?.message || "This vendor could not be delegated to the task.");
+      setError(caught?.message || "This vendor could not be assigned to the task.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  if (loading) return <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">Loading vendor delegation...</div>;
+  const card = assignment => <article key={assignment.id} className={`rounded-lg border border-slate-100 bg-slate-50 p-3 ${assignment.ends_at ? "opacity-70" : ""}`}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-2"><strong className="text-sm text-slate-900">{assignment.vendor_name}</strong><Pill tone={assignment.ends_at ? "gray" : (STATUS_TONE[assignment.status] || "gray")}>{assignment.ends_at ? "unassigned" : STATUS_LABEL[assignment.status] || assignment.status.replaceAll("_", " ")}</Pill></div>
+      {canManage && !assignment.ends_at && <UnassignVendorControl projectId={projectId} task={task} assignment={assignment} onChanged={refresh}/>}
+    </div>
+    <PointPerson projectId={projectId} task={task} assignment={assignment} contacts={contactsByVendor.get(assignment.vendor_id)} canChange={canChangePointPerson && !finished} onChanged={refresh}/>
+    {assignment.ends_at && <p className="mt-1 text-xs text-slate-400">Unassigned {new Date(assignment.ends_at).toLocaleDateString("en-GB")}</p>}
+    <VendorAcknowledgementForm projectId={projectId} task={task} assignment={assignment} canManage={canManage} onChanged={refresh}/>
+  </article>;
 
-  return <section className="rounded-xl border border-slate-200 bg-white p-4">
-    <h4 className="text-[15px] font-medium text-slate-950">Vendor delegation</h4>
+  if (loading) return <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">Loading the vendor…</section>;
+
+  return <section className="rounded-xl border border-slate-200 bg-white p-4" aria-label="Vendor for this task">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="flex items-center gap-2 text-[15px] font-medium text-slate-950"><Truck size={16} className="text-slate-500" aria-hidden="true"/>Vendor for this task</h4>
+      {canManage && replacing && !picking && <Button size="sm" variant="secondary" onClick={() => setPicking(true)}><Repeat size={14}/> Change vendor</Button>}
+    </div>
+    <p className="mt-1 text-[13px] text-slate-500">Only the vendor assigned here gets this task's WhatsApp messages - the assignment, and a reminder the day before{task.planned_start_date ? ` (${new Date(`${task.planned_start_date}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })})` : ""}.</p>
 
     {error && <p className="mt-2 text-xs font-bold text-rose-700">{error}</p>}
 
-    {assignments.length === 0 ? <p className="mt-2 text-sm text-slate-500">No vendor delegated to this task.</p> : <div className="mt-3 grid gap-3">{assignments.map(assignment => <article key={assignment.id} className={`rounded-lg border border-slate-100 bg-slate-50 p-3 ${assignment.ends_at ? "opacity-70" : ""}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2"><strong className="text-sm text-slate-900">{assignment.vendor_name}</strong><Pill tone={assignment.ends_at ? "gray" : (STATUS_TONE[assignment.status] || "gray")}>{assignment.ends_at ? "unassigned" : assignment.status.replaceAll("_", " ")}</Pill></div>
-        {canManage && !assignment.ends_at && <UnassignVendorControl projectId={projectId} task={task} assignment={assignment} onChanged={refresh}/>}
-      </div>
-      <PointPerson projectId={projectId} task={task} assignment={assignment} contacts={contactsByVendor.get(assignment.vendor_id)} canChange={canChangePointPerson} onChanged={refresh}/>
-      {assignment.ends_at && <p className="mt-1 text-xs text-slate-400">Unassigned {new Date(assignment.ends_at).toLocaleDateString("en-GB")}</p>}
-      <VendorAcknowledgementForm projectId={projectId} task={task} assignment={assignment} canManage={canManage} onChanged={refresh}/>
-    </article>)}</div>}
+    {live.length > 0
+      ? <div className="mt-3 grid gap-3">{live.map(card)}</div>
+      : <p className="mt-3 text-sm text-slate-500">No vendor assigned yet.</p>}
 
-    {canManage && <form className="mt-3 grid gap-2 border-t border-slate-100 pt-3 sm:grid-cols-[1fr_auto]" onSubmit={delegate}>
-      <Field label="Delegate a mapped vendor">
-        <Select value={vendorId} onChange={event => { setVendorId(event.target.value); setContactId(""); }} required>
-          <option value="">{candidates.length ? "Select vendor" : "No mapped vendors available"}</option>
-          {candidates.map(candidate => <option key={candidate.vendor_id} value={candidate.vendor_id}>{candidate.vendor_name}</option>)}
-        </Select>
-      </Field>
-      {vendorId && (contactsByVendor.get(vendorId) || []).length > 0 && <Field label="Point person (optional)" className="sm:col-start-1">
-        <Select value={contactId} onChange={event => setContactId(event.target.value)}>
+    {formOpen && <form className="mt-3 grid gap-3 border-t border-slate-100 pt-3" onSubmit={assign}>
+      <fieldset className="grid gap-1.5">
+        <legend className="mb-1 text-sm font-medium text-slate-700">{replacing ? "Replace with" : "Assign a vendor"}{phase ? <span className="font-normal text-slate-500"> · {phase} vendors on this project</span> : null}</legend>
+        {fitting.length === 0 && <p className="rounded-lg bg-amber-50 p-3 text-[13px] text-amber-900">
+          {phase ? `No ${replacing ? "other " : ""}${phase} vendor is on this project.` : `No ${replacing ? "other " : ""}vendor is on this project.`} Add one from the project's Vendors section first.
+        </p>}
+        {fitting.map(vendor => {
+          const primary = (vendor.contacts || []).find(contact => contact.is_primary);
+          return <label key={vendor.vendor_id} className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-sm transition-colors ${vendorId === vendor.vendor_id ? "border-blue-600 bg-blue-50/60" : "border-slate-200 hover:border-slate-300"}`}>
+            <input type="radio" name={`vendor-${task.id}`} value={vendor.vendor_id} checked={vendorId === vendor.vendor_id} onChange={() => { setVendorId(vendor.vendor_id); setContactId(""); }} className="size-4 accent-blue-600" aria-label={vendor.vendor_name}/>
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium text-slate-950">{vendor.vendor_name}</span>
+              <span className="block truncate text-xs text-slate-500">{[(vendor.capability_categories || []).join(", "), primary ? `${primary.name}${primary.phone ? ` · ${primary.phone}` : ""}` : "No primary contact - messages can't reach them"].filter(Boolean).join(" · ")}</span>
+            </span>
+          </label>;
+        })}
+        {otherTrades > 0 && phase && <p className="text-xs text-slate-400">{otherTrades} other vendor{otherTrades === 1 ? "" : "s"} on this project {otherTrades === 1 ? "doesn't" : "don't"} do {phase}, so {otherTrades === 1 ? "isn't" : "aren't"} listed.</p>}
+      </fieldset>
+      {vendorId && (contactsByVendor.get(vendorId) || []).length > 0 && <Field label="Point person (optional)" htmlFor={`point-person-${task.id}`} hint="Messages go to this person and the vendor's primary contact.">
+        <Select id={`point-person-${task.id}`} value={contactId} onChange={event => setContactId(event.target.value)}>
           <option value="">Primary contact only</option>
           {pointPersonOptions(contactsByVendor.get(vendorId), task.phase).map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
         </Select>
       </Field>}
-      <div className="flex items-end sm:col-start-2 sm:row-start-1"><Button type="submit" size="sm" loading={submitting} disabled={!vendorId}>Delegate</Button></div>
+      {fitting.length > 0 && <div className="flex flex-wrap items-center gap-2">
+        <Button type="submit" size="sm" loading={submitting} disabled={!vendorId}>{replacing ? "Replace vendor" : "Assign vendor"}</Button>
+        {replacing && <Button size="sm" variant="ghost" disabled={submitting} onClick={() => { setPicking(false); setVendorId(""); setContactId(""); }}>Cancel</Button>}
+        {replacing && vendorId && <span className="text-xs text-slate-500">{live.map(a => a.vendor_name).join(", ")} will be taken off this task and stop getting its messages.</span>}
+      </div>}
     </form>}
+
+    {past.length > 0 && <div className="mt-3 border-t border-slate-100 pt-2">
+      <button type="button" onClick={() => setShowHistory(open => !open)} className="text-xs font-medium text-slate-500 hover:text-slate-800" aria-expanded={showHistory}>{showHistory ? "Hide" : "Show"} earlier vendors ({past.length})</button>
+      {showHistory && <div className="mt-2 grid gap-2">{past.map(card)}</div>}
+    </div>}
   </section>;
 }

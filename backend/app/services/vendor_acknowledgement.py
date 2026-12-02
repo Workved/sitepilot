@@ -79,9 +79,9 @@ class VendorAcknowledgementService:
         if actor.role in (UserRole.super_admin, UserRole.admin):
             return
         roles = self._actor_project_roles(project.id, actor)
-        if "project_manager" in roles:
+        if roles & {"project_manager", "site_supervisor"}:
             return
-        raise HTTPException(403, "Only the project's PM, or an Admin, can record a vendor acknowledgement.")
+        raise HTTPException(403, "Only an Admin, or the project's PM or Supervisor, can record a vendor's reply.")
 
     def _get_assignment(
         self, project_id: uuid.UUID, task_id: uuid.UUID, assignment_id: uuid.UUID,

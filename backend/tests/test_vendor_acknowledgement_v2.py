@@ -348,15 +348,19 @@ class VendorAcknowledgementApiTests(unittest.TestCase):
         second = self.acknowledge(project["id"], task.id, assignment_id, "declined")
         self.assertEqual(second.status_code, 409, second.text)
 
-    def test_non_pm_non_admin_actor_cannot_acknowledge(self):
+    def test_supervisor_can_record_a_reply_but_an_outsider_cannot(self):
         project = self.activate_project()
         task = self.task_by_code(project["id"], "T001")
         assignment_id = self.map_and_assign_vendor(project["id"], task.id)
 
+        # Not on the project at all.
+        self.act_as(User(id=uuid.uuid4(), name="Outsider", email="out@example.com", role=UserRole.supervisor, active=True))
+        response = self.acknowledge(project["id"], task.id, assignment_id, "accepted")
+        self.assertEqual(response.status_code, 403, response.text)
+
         self.act_as_supervisor()
         response = self.acknowledge(project["id"], task.id, assignment_id, "accepted")
-
-        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.status_code, 200, response.text)
 
     # ---- integration: non-interference with Phase 1 accountability -------
 

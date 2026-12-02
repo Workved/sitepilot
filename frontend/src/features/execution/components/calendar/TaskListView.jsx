@@ -1,9 +1,11 @@
-import { CalendarClock, ChevronDown, ListChecks, Pencil, Sparkles, SquarePen, Trash2 } from "lucide-react";
+import { CalendarClock, ChevronDown, ListChecks, Pencil, Plus, Sparkles, SquarePen, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { actorProjectRoles } from "../TaskDetailContent";
 import { actualDates, ChangeDatesModal, daysBetweenIso, shortDate } from "../ChangeDatesModal";
 import { RemoveTaskModal } from "../RemoveTaskModal";
 import { EditTaskModal } from "../EditTaskModal";
+import { TaskVendorDelegationForm, canAssignVendors } from "../TaskVendorDelegationForm";
+import { Modal } from "../../../../components/ui";
 import { groupByPhase, taskState, TONES } from "./calendarModel";
 
 // The Execution calendar's List view: every task in a plain table, grouped
@@ -35,6 +37,8 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
   const [editing, setEditing] = useState(null); // { task, preset }
   const [removing, setRemoving] = useState(null);
   const [editingTask, setEditingTask] = useState(null);
+  const [vendorFor, setVendorFor] = useState(null);
+  const mayAssignVendor = canAssignVendors(user, roles);
   const [notice, setNotice] = useState("");
 
   const groups = useMemo(() => groupByPhase(tasks), [tasks]);
@@ -76,6 +80,7 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
             <th className="w-52 px-3 py-2.5 font-normal">Plan</th>
             <th className="w-16 px-3 py-2.5 text-right font-normal">Days</th>
             <th className="w-40 px-3 py-2.5 font-normal">Waits on</th>
+            <th className="w-44 px-3 py-2.5 font-normal">Vendor</th>
             <th className="w-32 px-3 py-2.5"><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
@@ -83,7 +88,7 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
           const open = !closed.has(group.phase);
           return <tbody key={group.phase}>
             <tr className="border-b border-line bg-slate-50/70">
-              <td colSpan={6} className="px-2 py-1.5">
+              <td colSpan={7} className="px-2 py-1.5">
                 <button type="button" onClick={() => toggle(group.phase)} aria-expanded={open} className="flex items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-slate-100">
                   <ChevronDown size={15} className={`text-slate-400 transition ${open ? "" : "-rotate-90"}`} aria-hidden="true"/>
                   <span className="text-[13px] font-medium text-slate-900">{group.phase}</span>
@@ -135,6 +140,14 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
                 <td className="px-3 py-2.5 text-xs text-slate-500" title={preds.map(p => `${p.original_code} · ${p.title}`).join("\n") || undefined}>
                   {preds.length ? `${preds.slice(0, 3).map(p => p.original_code).join(", ")}${preds.length > 3 ? ` +${preds.length - 3}` : ""}` : "-"}
                 </td>
+                <td className="px-3 py-2.5 text-[13px]">
+                  {mayAssignVendor && !finished
+                    ? <button type="button" onClick={event => { event.stopPropagation(); setVendorFor(task); }} aria-label={task.vendor_name ? `Change vendor for ${task.original_code}` : `Assign a vendor to ${task.original_code}`}
+                        className={`-mx-2 flex max-w-full items-center gap-1 truncate rounded-lg px-2 py-1 text-left hover:bg-white hover:ring-1 hover:ring-slate-300 ${task.vendor_name ? "text-slate-800" : "text-blue-700"}`}>
+                        {task.vendor_name ? <span className="truncate">{task.vendor_name}</span> : <><Plus size={13} aria-hidden="true"/> Assign</>}
+                      </button>
+                    : <span className="block truncate text-slate-600">{task.vendor_name || "-"}</span>}
+                </td>
                 <td className="px-3 py-2.5">
                   <div className="flex justify-end gap-0.5">
                     {editable && <button type="button" onClick={event => { event.stopPropagation(); setEditingTask(task); }} title="Edit task" aria-label={`Edit ${task.original_code}`}
@@ -155,6 +168,9 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
     {editing && <ChangeDatesModal projectId={projectId} task={editing.task} preset={editing.preset} onClose={() => setEditing(null)} onSaved={afterSave}/>}
     {editingTask && <EditTaskModal projectId={projectId} task={editingTask} onClose={() => setEditingTask(null)}
       onSaved={async () => { setNotice(`${editingTask.original_code} was updated.`); setEditingTask(null); await onChanged?.(); }}/>}
+    {vendorFor && <Modal title={`Vendor for ${vendorFor.original_code}`} subtitle={vendorFor.title} onClose={() => { setVendorFor(null); onChanged?.(); }}>
+      <TaskVendorDelegationForm projectId={projectId} task={vendorFor} user={user} roles={roles} onChanged={() => {}}/>
+    </Modal>}
     {removing && <RemoveTaskModal projectId={projectId} task={removing} waiting={(waitingOn.get(removing.id) || []).filter(item => !FINISHED.includes(item.lifecycle_status))} onClose={() => setRemoving(null)} onRemoved={afterRemove}/>}
   </section>;
 }

@@ -618,9 +618,6 @@ function ActionFormsPane({ projectId, project, task, detail, user, roles, candid
       <TaskSupportAssignmentPanel projectId={projectId} task={detail} candidates={candidates} canAssign={canAssignSupport(detail, user, roles)} onChanged={refreshAll}/>
     </Card>
 
-    <div className="[&>section]:rounded-[20px] [&>section]:border [&>section]:border-line [&>section]:bg-white [&>section]:p-5">
-      <TaskVendorDelegationForm projectId={projectId} task={detail} user={user} onChanged={refreshAll}/>
-    </div>
   </div>;
 }
 
@@ -817,6 +814,9 @@ export function TaskDetailContent({ projectId, project, task, user, roles, candi
         ask for an early start from any tab. */}
     {earlyStartOpen && <EarlyStartModal task={detail} onConfirm={startEarly} onClose={() => setEarlyStartOpen(false)}/>}
 
+    {activeTab !== "activity" && <div className="[&>section]:rounded-[20px] [&>section]:border [&>section]:border-line [&>section]:bg-white [&>section]:p-5">
+      <TaskVendorDelegationForm key={`vendor-${task.id}`} projectId={projectId} task={detail} user={user} roles={roles} onChanged={refreshAll}/>
+    </div>}
     {activeTab !== "activity" && <TaskSubtasks key={task.id} projectId={projectId} task={detail} user={user} roles={roles} onCounts={setSubtaskCounts}/>}
     {editingTask && <EditTaskModal projectId={projectId} task={{ ...task, ...detail }} onClose={() => setEditingTask(false)} onSaved={async () => { setEditingTask(false); await refreshAll(); }}/>}
 
