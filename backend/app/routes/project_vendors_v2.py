@@ -295,6 +295,15 @@ def list_project_vendors(
         query = query.where(ProjectVendor.ends_at.is_(None))
     rows = db.execute(query.order_by(V2Vendor.name)).all()
     contacts_by_vendor = _project_contacts_by_vendor(db, project.id, {vendor.id for _, vendor in rows})
+    trades_by_vendor: dict[uuid.UUID, list[str]] = {}
+    if rows:
+        for vendor_id, name in db.execute(
+            select(V2VendorCapability.vendor_id, V2CapabilityCategory.name)
+            .join(V2CapabilityCategory, V2VendorCapability.category_id == V2CapabilityCategory.id)
+            .where(V2VendorCapability.vendor_id.in_({vendor.id for _, vendor in rows}))
+            .order_by(V2CapabilityCategory.name)
+        ):
+            trades_by_vendor.setdefault(vendor_id, []).append(name)
     return [
         ProjectVendorMappingOut(
             id=mapping.id,
@@ -308,6 +317,7 @@ def list_project_vendors(
             ends_at=mapping.ends_at,
             acknowledged_at=mapping.acknowledged_at,
             contacts=contacts_by_vendor.get(vendor.id, []),
+            capability_categories=trades_by_vendor.get(vendor.id, []),
         )
         for mapping, vendor in rows
     ]
@@ -384,7 +394,7 @@ def assign_vendor_to_task(
     actor: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    return TaskVendorAssignmentService(db).assign_vendor(project_id, task_id, payload.vendor_id, actor, contact_id=payload.contact_id)
+    return TaskVendorAssignmentService(db).assign_vendor(project_id, task_id, payload.vendor_id, actor, contact_id=payload.contact_id, replace=payload.replace)
 
 
 @router.get(

@@ -64,9 +64,9 @@ class TaskVendorAssignmentService:
         if actor.role in (UserRole.super_admin, UserRole.admin):
             return
         roles = self._actor_project_roles(project.id, actor)
-        if "project_manager" in roles:
+        if roles & {"project_manager", "site_supervisor"}:
             return
-        raise HTTPException(403, "Only the project's PM, or an Admin, can delegate a task to a vendor.")
+        raise HTTPException(403, "Only an Admin, or the project's PM or Supervisor, can assign a vendor to a task.")
 
     def _get_task(self, project_id: uuid.UUID, task_id: uuid.UUID) -> Task:
         task = self.db.scalar(select(Task).where(Task.id == task_id, Task.project_id == project_id))
@@ -113,11 +113,18 @@ class TaskVendorAssignmentService:
 
     def assign_vendor(
         self, project_id: uuid.UUID, task_id: uuid.UUID, vendor_id: uuid.UUID, actor: User,
-        contact_id: uuid.UUID | None = None,
+        contact_id: uuid.UUID | None = None, replace: bool = False,
     ) -> TaskVendorAssignment:
+        """`replace=True` makes this vendor the task's only vendor: every
+        other live assignment on the task is ended in the same transaction
+        (each with its own audit row and unassignment notice), so a vendor
+        can be swapped in one step and the old vendor stops getting this
+        task's messages."""
         project = self._require_access(project_id, actor)
         self._require_pm(project, actor)
         task = self._get_task(project.id, task_id)
+        if task.lifecycle_status in ("completed", "cancelled"):
+            raise HTTPException(409, "This task is finished, so its vendor can't be changed.")
 
         vendor = self.db.get(V2Vendor, vendor_id)
         if not vendor:
@@ -146,6 +153,19 @@ class TaskVendorAssignmentService:
         from app.services.vendor_contact_project import VendorContactProjectService
         VendorContactProjectService(self.db).require_contact_of_vendor(contact_id, vendor.id)
 
+        live = self.db.scalars(
+            select(TaskVendorAssignment).where(
+                TaskVendorAssignment.task_id == task.id,
+                TaskVendorAssignment.ends_at.is_(None),
+                TaskVendorAssignment.status != "declined",
+            )
+        ).all()
+        if any(row.vendor_id == vendor.id for row in live):
+            raise HTTPException(409, f"{vendor.name} is already assigned to this task.")
+        if replace:
+            for row in live:
+                self._end(project, task, row, actor, f"Replaced by {vendor.name}.")
+
         assignment = TaskVendorAssignment(
             task_id=task.id,
             project_id=project.id,
@@ -156,6 +176,16 @@ class TaskVendorAssignmentService:
         )
         self.db.add(assignment)
         self.db.flush()
+        self.db.add(V2AuditEvent(
+            actor_user_id=actor.id,
+            action="VENDOR_TASK_ASSIGNED",
+            entity_type="task_vendor_assignment",
+            entity_id=assignment.id,
+            project_id=project.id,
+            before_json=None,
+            after_json={"vendor_id": str(vendor.id), "vendor_name": vendor.name, "task_id": str(task.id), "contact_id": str(contact_id) if contact_id else None},
+            reason=f"{vendor.name} assigned to {task.original_code}.",
+        ))
 
         OutboxService(self.db).emit(
             event_type="task.vendor_assigned",
@@ -203,6 +233,14 @@ class TaskVendorAssignmentService:
         if not clean_reason:
             raise HTTPException(422, "A reason is required to unassign a vendor from a task.")
 
+        self._end(project, task, assignment, actor, clean_reason)
+        self.db.commit()
+        self.db.refresh(assignment)
+        return assignment
+
+    def _end(self, project: V2Project, task: Task, assignment: TaskVendorAssignment, actor: User, clean_reason: str) -> None:
+        """End one live assignment: `ends_at`, an audit row, and (on a
+        running project) the unassignment notice. The caller commits."""
         now = datetime.now(timezone.utc)
         assignment.ends_at = now
 
@@ -231,7 +269,3 @@ class TaskVendorAssignmentService:
                 },
                 idempotency_key=f"task:{task.id}:task.vendor_unassigned:{assignment.id}",
             )
-
-        self.db.commit()
-        self.db.refresh(assignment)
-        return assignment
