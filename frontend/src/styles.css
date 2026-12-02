@@ -104,6 +104,14 @@ body {
 }
 
 /* SVAR Gantt (calendar): weekend and today shading, key-date milestones. */
+/* SVAR sizes its scroll area to 100% of its parent, but the theme wrappers
+   <Willow> adds have no height - so the chart grew to fit every row and the
+   card clipped it, with nothing to scroll. Pass the height down. */
+.siteops-gantt .wx-theme { height: 100%; }
+/* Drag the timeline to move around it (ProjectGantt useDragToPan). */
+.siteops-gantt .wx-chart { cursor: grab; }
+.siteops-gantt .wx-chart .wx-bar { cursor: pointer; }
+.siteops-gantt.is-panning, .siteops-gantt.is-panning * { cursor: grabbing !important; user-select: none; }
 .siteops-gantt .wx-weekend { background: #f8fafc; }
 .siteops-gantt .siteops-today { background: #ffe4e6; }
 /* Phase rows draw their own plan vs actual tracks (ProjectGantt TaskBar), so

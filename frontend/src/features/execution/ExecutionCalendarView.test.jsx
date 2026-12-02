@@ -95,6 +95,11 @@ describe("library data", () => {
     expect(rows.find(r => r.id === "t4")).toBeUndefined();
   });
 
+  it("closes every phase when asked to collapse them", () => {
+    expect(toGanttData(tasks, today).rows.filter(r => r.isPhase).every(r => r.open)).toBe(true);
+    expect(toGanttData(tasks, today, { collapsed: true }).rows.filter(r => r.isPhase).every(r => !r.open)).toBe(true);
+  });
+
   it("turns tasks into calendar events coloured by state, plus milestones", () => {
     const events = toCalendarEvents(tasks, { start_date: "2026-11-01", target_handover_date: "2026-12-20" }, today);
     expect(events.find(e => e.id === "t2")).toMatchObject({ title: "Wiring · 2d late", backgroundColor: "#fff1f2", borderColor: "#f43f5e" });
@@ -193,5 +198,27 @@ describe("ExecutionCalendarView toolbar", () => {
     const chips = within(screen.getByRole("group", { name: /execution summary/i })).getAllByRole("button").map(button => button.textContent.replace(/\s*\d+$/, ""));
     expect(chips[0]).toBe("All");
     expect(chips).not.toContain("Needs review");
+  });
+});
+
+describe("ProjectGantt controls", () => {
+  it("collapses and expands all phases", async () => {
+    render(<ExecutionCalendarView projectId="p1" user={admin}/>);
+    await screen.findByTestId("gantt-row-T001");
+    fireEvent.click(screen.getByRole("button", { name: /collapse phases/i }));
+    expect(screen.getByRole("button", { name: /expand phases/i })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: /expand phases/i }));
+    expect(screen.getByRole("button", { name: /collapse phases/i })).toBeInTheDocument();
+  });
+
+  it("opens the Gantt full screen, and Escape brings it back", async () => {
+    render(<ExecutionCalendarView projectId="p1" user={admin}/>);
+    await screen.findByTestId("gantt-row-T001");
+    fireEvent.click(screen.getByRole("button", { name: /^full screen$/i }));
+    const dialog = screen.getByRole("dialog", { name: /gantt, full screen/i });
+    expect(within(dialog).getByTestId("gantt-row-T001")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: /gantt, full screen/i })).toBeNull();
+    expect(screen.getByTestId("gantt-row-T001")).toBeInTheDocument();
   });
 });
