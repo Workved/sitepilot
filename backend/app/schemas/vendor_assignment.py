@@ -115,6 +115,9 @@ class ProjectVendorMappingOut(BaseModel):
     created_at: datetime
     ends_at: datetime | None = None
     acknowledged_at: datetime | None = None
+    # The vendor's trades (capability category names), which task phases
+    # are matched against when assigning a vendor to a task.
+    capability_categories: list[str] = []
     contacts: list[ProjectVendorContactOut] = Field(default_factory=list)
 
 
@@ -123,6 +126,8 @@ class TaskVendorAssignmentIn(BaseModel):
     vendor_id: uuid.UUID
     # Optional point person: a contact of `vendor_id`.
     contact_id: uuid.UUID | None = None
+    # Make this the task's only vendor (ends any other live assignment).
+    replace: bool = False
 
 
 class TaskVendorContactIn(BaseModel):
