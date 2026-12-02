@@ -5,10 +5,11 @@ import { taskExecutionApi } from "../../../api/taskExecutionApi";
 import { Button, Field, Input, Modal, Select, Textarea } from "../../../components/ui";
 import { TaskScopeChoice, canAddToTemplate, templateOutcome } from "../../projects/components/TaskScope";
 import { ReferenceFilePicker, uploadChosenFiles } from "../../../components/ReferenceFilePicker";
+import { cleanSubtasks, SubtaskListEditor } from "../../../components/SubtaskListEditor";
 
 const initialForm = {
   title: "", description: "", phase: "", category: "", planned_start_date: "", planned_end_date: "",
-  evidence_required: false, after_task_id: "", reason: "", scope: "project",
+  evidence_required: false, after_task_id: "", reason: "", scope: "project", subtasks: [],
 };
 
 const formatDate = iso => iso ? new Date(`${iso}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "";
@@ -73,7 +74,7 @@ export function AddRunningTaskModal({ projectId, project, user, onClose, onAdded
         title: form.title.trim(), description: form.description.trim() || null,
         phase: form.phase, category: form.category.trim(),
         planned_start_date: form.planned_start_date, planned_end_date: form.planned_end_date,
-        evidence_required: form.evidence_required, after_task_id: form.after_task_id || null,
+        evidence_required: form.evidence_required, after_task_id: form.after_task_id || null, subtasks: cleanSubtasks(form.subtasks),
         reason: form.reason.trim(), add_to_template: form.scope === "template",
       });
       // Reference files go up right after the task exists, as part of Save.
@@ -114,6 +115,7 @@ export function AddRunningTaskModal({ projectId, project, user, onClose, onAdded
       </div>
       <Field label="Starts after (optional)" htmlFor="add-task-after" hint="It can't start until this task is finished."><Select id="add-task-after" value={form.after_task_id} onChange={e => update("after_task_id", e.target.value)} disabled={saving}><option value="">No - it can start any time</option>{afterOptions.map(task => <option key={task.id} value={task.id}>{task.original_code} · {task.title}</option>)}</Select></Field>
       <label className="flex items-center gap-2 text-sm font-bold text-slate-700"><input type="checkbox" checked={form.evidence_required} onChange={e => update("evidence_required", e.target.checked)} disabled={saving}/> Photo or file evidence required</label>
+      <SubtaskListEditor value={form.subtasks} onChange={value => setForm(current => ({ ...current, subtasks: value }))} disabled={saving}/>
       <Field label="Reason" htmlFor="add-task-reason" error={errors.reason}><Textarea id="add-task-reason" value={form.reason} onChange={e => update("reason", e.target.value)} maxLength={2000} disabled={saving} placeholder="Why is this task needed now?"/></Field>
       <div className="grid gap-2"><span className="text-sm font-bold text-slate-700">Reference material</span><ReferenceFilePicker id="add-task-reference-files" files={files} onChange={setFiles} disabled={saving}/></div>
       <TaskScopeChoice value={form.scope} onChange={value => update("scope", value)} canTemplate={canTemplate} disabled={saving}/>

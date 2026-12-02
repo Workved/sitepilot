@@ -517,6 +517,15 @@ class TaskLifecycleService:
         elif not _via_decision_service:
             self._require_role_for_transition(project, task, target_status, actor)
 
+        # A task is done only when all of its subtasks are.
+        if target_status in {"submitted", "completed"}:
+            from app.services.task_subtasks import open_subtasks
+
+            still_open = open_subtasks(self.db, task.id)
+            if still_open:
+                names = ", ".join(row.title for row in still_open[:3]) + (f" and {len(still_open) - 3} more" if len(still_open) > 3 else "")
+                raise HTTPException(409, f"Finish the {len(still_open)} open subtask{'s' if len(still_open) != 1 else ''} first: {names}.")
+
         if target_status in {"ready", "in_progress"}:
             # BR-004: work cannot start/proceed without an accountable
             # active Supervisor on the project.

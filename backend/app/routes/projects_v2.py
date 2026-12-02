@@ -532,6 +532,7 @@ def generate_task_snapshot(db: Session, project: V2Project, actor: User, *, comm
             task_kind=task.task_kind,
             evidence_required=task.evidence_required,
             duration_days=task.duration_days,
+            subtasks=list(task.subtasks or []),
             source_type="template",
             lifecycle_status="draft",
             included=True,
@@ -800,7 +801,10 @@ def update_project(project_id: uuid.UUID, payload: ProjectUpdateIn, actor: User 
     # way to restore the value, so say so rather than accept and re-derive.
     if payload.clear_target_handover_date:
         raise HTTPException(409, "Target handover is derived from the template duration and cannot be cleared.")
-    if payload.target_handover_date is not None and project.template_version_id:
+    # A draft's handover follows from its template. Once the project is
+    # running, the PM or an Admin may revise it (with the reason the edit
+    # already requires) - e.g. the client agreed a later handover.
+    if payload.target_handover_date is not None and project.template_version_id and project.status not in {"active", "on_hold"}:
         raise HTTPException(409, "Target handover is derived from the template duration and cannot be set directly.")
     if payload.target_handover_date is not None:
         project.target_handover_date = payload.target_handover_date

@@ -498,6 +498,9 @@ class TaskListItemOut(BaseModel):
     # For the calendar: the tasks this one waits on (dependency lines) and
     # the vendor currently delegated it (hover card).
     predecessor_ids: list[uuid.UUID] = Field(default_factory=list)
+    # The task's checklist: how many subtasks are done, of how many.
+    subtasks_done: int = 0
+    subtasks_total: int = 0
     vendor_name: str | None = None
     created_at: datetime
     updated_at: datetime

@@ -23,6 +23,16 @@ export const taskExecutionApi = {
   // it cover. Read access is any active project member; deciding is PM/Admin.
   // Formal change to a task's planned dates; a reason is required and it is audited.
   reschedule: (projectId, taskId, payload) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/reschedule`, { method: "POST", body: JSON.stringify(payload) }),
+  // Subtasks: the task's checklist.
+  subtasks: (projectId, taskId) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/subtasks`),
+  addSubtasks: (projectId, taskId, titles) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/subtasks`, { method: "POST", body: JSON.stringify({ titles }) }),
+  updateSubtask: (projectId, taskId, subtaskId, payload) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/subtasks/${subtaskId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  removeSubtask: (projectId, taskId, subtaskId) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/subtasks/${subtaskId}`, { method: "DELETE" }),
+  reorderSubtasks: (projectId, taskId, ids) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/subtasks/order`, { method: "PUT", body: JSON.stringify({ ids }) }),
+  // Editing a running task: details, and what it waits on.
+  updateTask: (projectId, taskId, payload) => api(`/api/v2/projects/${projectId}/tasks/${taskId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  addPredecessor: (projectId, taskId, payload) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/predecessors`, { method: "POST", body: JSON.stringify(payload) }),
+  removePredecessor: (projectId, taskId, predecessorId) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/predecessors/${predecessorId}`, { method: "DELETE" }),
   // What a reschedule would move (the task and the tasks waiting on it), without saving.
   previewReschedule: (projectId, taskId, payload) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/reschedule/preview`, { method: "POST", body: JSON.stringify(payload) }),
   listExternalApprovals: projectId => api(`/api/v2/projects/${projectId}/external-approvals`),
