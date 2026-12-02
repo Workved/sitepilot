@@ -1,23 +1,22 @@
 import { useState } from "react";
 import { CalendarClock, Diamond } from "lucide-react";
 import { targetsApi } from "../../../api/targetsApi";
-import { taskExecutionApi } from "../../../api/taskExecutionApi";
-import { Button, Field, Input, Textarea } from "../../../components/ui";
+import { Button, Field, Input } from "../../../components/ui";
 import { formatDateShort } from "../../../utils/format";
 import { TARGET_STYLE, targetLabel } from "./calendar/scheduleModel";
+import { canChangeDates } from "./calendar/TaskListView";
+import { ChangeDatesModal } from "./ChangeDatesModal";
 
 const isAdmin = user => user?.role === "admin" || user?.role === "super_admin";
 
 // The task's dates in one place: plan (and the original plan if it moved),
 // its target with history, and - for the PM, Supervisor and admins - a way to
-// formally change the planned dates with a reason.
+// formally change the planned dates with a reason (ChangeDatesModal, the same
+// dialog the List view uses, which can move the tasks waiting on it too).
 export function TaskScheduleCard({ projectId, detail, user, roles, targets = [], change = null, onChanged }) {
   const [mode, setMode] = useState(""); // "" | "target" | "dates"
   const [date, setDate] = useState("");
   const [note, setNote] = useState("");
-  const [start, setStart] = useState(detail.planned_start_date || "");
-  const [end, setEnd] = useState(detail.planned_end_date || "");
-  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -26,7 +25,9 @@ export function TaskScheduleCard({ projectId, detail, user, roles, targets = [],
   const active = mine.find(target => target.status === "active");
   const history = mine.filter(target => target.status !== "active").sort((a, b) => (b.ended_at || "").localeCompare(a.ended_at || ""));
   const canSet = !finished && (isAdmin(user) || roles.length > 0);
-  const canReschedule = !finished && (isAdmin(user) || roles.includes("project_manager") || roles.includes("site_supervisor"));
+  // A finished task's plan can still be corrected (e.g. it finished early,
+  // so the tasks after it can be pulled in); a cancelled one has no plan.
+  const canReschedule = detail.lifecycle_status !== "cancelled" && canChangeDates(user, roles);
 
   async function run(operation) {
     setBusy(true);
@@ -35,11 +36,6 @@ export function TaskScheduleCard({ projectId, detail, user, roles, targets = [],
   }
 
   const saveTarget = event => { event.preventDefault(); if (date) run(() => targetsApi.create(projectId, { kind: "task", task_id: detail.id, target_date: date, note: note.trim() || null })); };
-  const saveDates = event => {
-    event.preventDefault();
-    if (!reason.trim()) return setError("Say why the dates are changing.");
-    run(() => taskExecutionApi.reschedule(projectId, detail.id, { new_planned_start_date: start, new_planned_end_date: end, reason: reason.trim() }));
-  };
 
   const style = active ? TARGET_STYLE[active.outcome?.state || "open"] : null;
 
@@ -82,18 +78,10 @@ export function TaskScheduleCard({ projectId, detail, user, roles, targets = [],
       <div className="flex gap-1.5 sm:pb-0.5"><Button type="submit" size="sm" loading={busy}>Save target</Button><Button size="sm" variant="ghost" onClick={() => setMode("")}>Cancel</Button></div>
     </form>}
 
-    {canReschedule && mode !== "dates" && <Button size="sm" variant="ghost" className="mt-3 w-fit" onClick={() => { setStart(detail.planned_start_date || ""); setEnd(detail.planned_end_date || ""); setReason(""); setMode("dates"); }}>
+    {canReschedule && <Button size="sm" variant="ghost" className="mt-3 w-fit" onClick={() => setMode("dates")}>
       <CalendarClock size={14}/> Change planned dates
     </Button>}
-    {mode === "dates" && <form onSubmit={saveDates} className="mt-3 grid gap-3 rounded-2xl border border-line p-3">
-      <p className="text-[13px] text-slate-600">This moves the plan itself. Delays are then measured against the new dates, and the calendar shows where it was originally planned.</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="New start"><Input type="date" value={start} onChange={event => setStart(event.target.value)} required/></Field>
-        <Field label="New end"><Input type="date" value={end} onChange={event => setEnd(event.target.value)} required/></Field>
-      </div>
-      <Field label="Why the dates are changing"><Textarea value={reason} onChange={event => setReason(event.target.value)} required placeholder="e.g. Client changed the flooring material; delivery moved"/></Field>
-      <div className="flex gap-1.5"><Button type="submit" size="sm" loading={busy}>Change dates</Button><Button size="sm" variant="ghost" onClick={() => setMode("")}>Cancel</Button></div>
-    </form>}
+    {mode === "dates" && <ChangeDatesModal projectId={projectId} task={detail} onClose={() => setMode("")} onSaved={async () => { setMode(""); await onChanged(); }}/>}
 
     {error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}
   </section>;

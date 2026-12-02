@@ -178,10 +178,10 @@ describe("ExecutionCalendarView", () => {
     await waitFor(() => expect(taskExecutionApi.detail).toHaveBeenCalledWith("p1", "t1"));
   });
 
-  it("offers only this project's Gantt and Month - cross-project views live on the Portfolio page", async () => {
+  it("offers only this project's Gantt, Month and List - cross-project views live on the Portfolio page", async () => {
     render(<ExecutionCalendarView projectId="p1" user={admin}/>);
     await screen.findByTestId("gantt-row-T001");
-    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Gantt", "Month"]);
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Gantt", "Month", "List"]);
   });
 
   it("shows an empty state when the project has no tasks", async () => {
