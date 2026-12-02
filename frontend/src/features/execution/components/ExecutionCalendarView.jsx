@@ -1,4 +1,4 @@
-import { BarChart3, CalendarDays, Check, Diamond, Info, RotateCcw, Search, SlidersHorizontal, Target, ZoomIn } from "lucide-react";
+import { BarChart3, CalendarDays, Check, Diamond, Info, List, RotateCcw, Search, SlidersHorizontal, Target, ZoomIn } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { projectsApi } from "../../../api/projectsApi";
 import { targetsApi } from "../../../api/targetsApi";
@@ -7,18 +7,21 @@ import { EmptyState, LoadingSpinner, Popover } from "../../../components/ui";
 import { MonthCalendar } from "./calendar/MonthCalendar";
 import { ProjectGantt } from "./calendar/ProjectGantt";
 import { ProjectTargetModal, TargetsList, targetSummary } from "./calendar/TargetsPanel";
+import { TaskListView } from "./calendar/TaskListView";
 import { TaskDetailDrawer } from "./TaskDetailDrawer";
 import { executionCounts, matchesStatusBucket, matchesTaskType, TASK_TYPE_FILTERS, todayAsDay } from "./executionViewHelpers";
 
-// The Execution calendar: two views of the same project's work.
+// The Execution calendar: three views of the same project's work.
 //  - Gantt: tasks on a timeline (plan vs actual, lateness, dependencies);
-//  - Month: a month grid of what starts, is due, finishes or is late.
+//  - Month: a month grid of what starts, is due, finishes or is late;
+//  - List: a table by phase, where the plan is edited (dates, removing).
 // Cross-project comparison lives on the Portfolio page. Clicking a task
 // opens its detail drawer.
 
 const VIEWS = [
   { key: "gantt", label: "Gantt", Icon: BarChart3 },
   { key: "month", label: "Month", Icon: CalendarDays },
+  { key: "list", label: "List", Icon: List },
 ];
 const GANTT_ZOOM_LABELS = [["day", "Day"], ["week", "Week"], ["month", "Month"], ["quarter", "Quarter"], ["year", "Year"]];
 const VIEW_KEY = "siteops.calendarView";
@@ -96,8 +99,11 @@ export function ExecutionCalendarView({ projectId, user }) {
     targetsApi.scheduleChanges(projectId).then(data => setChanges(Array.isArray(data) ? data : [])).catch(() => setChanges([]));
   }
 
-  async function load() {
-    setLoading(true); setError("");
+  // `quiet`: refresh in place after an edit, without swapping the view for
+  // a spinner (which would lose the list's scroll and its "saved" note).
+  async function load({ quiet = false } = {}) {
+    if (!quiet) setLoading(true);
+    setError("");
     loadExtras();
     try {
       setTasks(await taskExecutionApi.list(projectId));
@@ -181,7 +187,7 @@ export function ExecutionCalendarView({ projectId, user }) {
           {filtersOn && <button type="button" onClick={resetFilters} className="flex h-9 items-center gap-1 rounded-lg px-2 text-[13px] text-slate-600 hover:bg-slate-100"><RotateCcw size={14}/> Reset</button>}
         </>}
         {view === "gantt" && <ZoomMenu value={ganttZoom} options={GANTT_ZOOM_LABELS} onChange={setGanttZoom}/>}
-        {view !== "month" && <button type="button" onClick={() => setTodaySignal(n => n + 1)} title={`Scroll to today, ${today.toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}`} className="flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-800 hover:border-slate-300"><Target size={14}/> Today</button>}
+        {view === "gantt" && <button type="button" onClick={() => setTodaySignal(n => n + 1)} title={`Scroll to today, ${today.toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}`} className="flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-800 hover:border-slate-300"><Target size={14}/> Today</button>}
         {view === "gantt" && <ToolbarMenu label="Legend" ariaLabel="Legend" icon={Info} iconOnly>
           <ul className="grid gap-2 p-1 text-[13px] text-slate-700">
             {LEGEND.map(([color, label]) => <li key={label} className="flex items-center gap-2"><span className={`h-2 w-5 rounded-full ${color}`}/>{label}</li>)}
@@ -201,6 +207,8 @@ export function ExecutionCalendarView({ projectId, user }) {
     {loading ? <div className="rounded-[20px] border border-line bg-white p-8"><LoadingSpinner label="Loading tasks..."/></div>
       : !tasks.length ? <EmptyState icon={<CalendarDays size={21}/>} title="No execution tasks yet" description="This project's plan has no tasks to execute."/>
       : !filtered.length ? <EmptyState icon={<Search size={21}/>} title="No tasks match" description="Try a different search or filter."/>
+      : view === "list"
+        ? <TaskListView projectId={projectId} tasks={filtered} project={project} user={user} today={today} onOpenTask={setSelectedTaskId} onChanged={() => load({ quiet: true })} changes={changes}/>
       : view === "month"
         ? <MonthCalendar tasks={filtered} project={project} today={today} todaySignal={todaySignal} onOpenTask={setSelectedTaskId} targets={targets}/>
         : <ProjectGantt tasks={filtered} project={project} zoom={ganttZoom} today={today} todaySignal={todaySignal} onOpenTask={setSelectedTaskId} targets={targets} changes={changes}/>}
@@ -208,6 +216,6 @@ export function ExecutionCalendarView({ projectId, user }) {
     {addingTarget && <ProjectTargetModal projectId={projectId} tasks={tasks} onClose={() => setAddingTarget(false)} onSaved={() => { setAddingTarget(false); loadExtras(); }}/>}
 
     {selectedTask && <TaskDetailDrawer key={selectedTask.id} projectId={projectId} project={project} task={selectedTask} user={user} candidates={candidates}
-      onClose={() => setSelectedTaskId(null)} onChanged={load}/>}
+      onClose={() => setSelectedTaskId(null)} onChanged={() => load({ quiet: true })}/>}
   </div>;
 }

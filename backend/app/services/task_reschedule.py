@@ -33,10 +33,11 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.execution_models import Task
+from app.execution_models import Task, TaskDependency
 from app.models import EmployeeProfile, User, UserRole
 from app.project_models import V2AuditEvent, V2Project, V2ProjectMembership
 from app.services.outbox import OutboxService
+from app.services.task_schedule_cascade import Edge, PlannedTask, Shift, plan_dependent_shifts
 
 
 class TaskRescheduleService:
@@ -88,7 +89,87 @@ class TaskRescheduleService:
             raise HTTPException(404, "Task not found.")
         return task
 
+    # ---- dependents ---------------------------------------------------
+
+    def _dependent_shifts(self, project: V2Project, task: Task, new_start: date, new_end: date) -> list[tuple[Task, Shift]]:
+        """The not-yet-started tasks downstream of `task` that move with it
+        (see `task_schedule_cascade`), paired with their rows."""
+        rows = self.db.scalars(select(Task).where(Task.project_id == project.id)).all()
+        edges = self.db.execute(
+            select(TaskDependency.predecessor_task_id, TaskDependency.successor_task_id, TaskDependency.dependency_type)
+            .where(TaskDependency.project_id == project.id, TaskDependency.blocking.is_(True))
+        ).all()
+        shifts = plan_dependent_shifts(
+            [PlannedTask(row.id, row.lifecycle_status, row.planned_start_date, row.planned_end_date) for row in rows],
+            [Edge(pred, succ, kind) for pred, succ, kind in edges],
+            task.id, new_start, new_end,
+            today=datetime.now(timezone.utc).date(),
+            project_start=project.start_date,
+        )
+        by_id = {row.id: row for row in rows}
+        return [(by_id[shift.task_id], shift) for shift in shifts]
+
+    @staticmethod
+    def _shift_out(row: Task, shift: Shift) -> dict:
+        return {
+            "task_id": row.id, "original_code": row.original_code, "title": row.title,
+            "lifecycle_status": row.lifecycle_status,
+            "from_start": shift.from_start, "from_end": shift.from_end,
+            "to_start": shift.to_start, "to_end": shift.to_end, "days": shift.days,
+        }
+
+    def _validate_dates(self, new_planned_start_date: date, new_planned_end_date: date) -> None:
+        # Mirrors the DB's own ck_v2_tasks_planned_end_after_start CHECK
+        # constraint direction (planned_end_date >= planned_start_date),
+        # validated here in Python before any write so a rejected
+        # reschedule leaves the task exactly as it was.
+        if new_planned_end_date < new_planned_start_date:
+            raise HTTPException(422, "The new planned end date cannot be before the new planned start date.")
+
+    def preview(
+        self,
+        project_id: uuid.UUID,
+        task_id: uuid.UUID,
+        actor: User,
+        new_planned_start_date: date,
+        new_planned_end_date: date,
+    ) -> dict:
+        """What a reschedule would move, without saving anything: the
+        task's own change and every dependent that would move with it."""
+        project = self._require_access(project_id, actor)
+        self._require_scheduler(project, actor)
+        task = self.db.scalar(select(Task).where(Task.id == task_id, Task.project_id == project.id))
+        if not task:
+            raise HTTPException(404, "Task not found.")
+        self._validate_dates(new_planned_start_date, new_planned_end_date)
+        return {
+            "task_id": task.id,
+            "from_start": task.planned_start_date, "from_end": task.planned_end_date,
+            "to_start": new_planned_start_date, "to_end": new_planned_end_date,
+            "dependents": [self._shift_out(row, shift) for row, shift in self._dependent_shifts(project, task, new_planned_start_date, new_planned_end_date)],
+        }
+
     # ---- reschedule -----------------------------------------------------
+
+    def _audit(self, actor: User, project: V2Project, task: Task, before: tuple, after: tuple, reason: str, occurred_at: datetime, moved_with: Task | None = None) -> None:
+        after_json = {"planned_start_date": after[0].isoformat(), "planned_end_date": after[1].isoformat()}
+        if moved_with is not None:
+            after_json["moved_with_task_id"] = str(moved_with.id)
+        self.db.add(V2AuditEvent(
+            actor_user_id=actor.id,
+            action="TASK_RESCHEDULED",
+            entity_type="task",
+            entity_id=task.id,
+            project_id=project.id,
+            source="portal",
+            before_json={
+                "planned_start_date": before[0].isoformat() if before[0] else None,
+                "planned_end_date": before[1].isoformat() if before[1] else None,
+            },
+            after_json=after_json,
+            reason=reason,
+            occurred_at=occurred_at,
+        ))
 
     def reschedule(
         self,
@@ -98,6 +179,7 @@ class TaskRescheduleService:
         new_planned_start_date: date,
         new_planned_end_date: date,
         reason: str | None,
+        move_dependents: bool = False,
     ) -> Task:
         project = self._require_access(project_id, actor)
         self._require_scheduler(project, actor)
@@ -109,42 +191,32 @@ class TaskRescheduleService:
         clean_reason = (reason or "").strip()
         if not clean_reason:
             raise HTTPException(422, "A reason is required to reschedule a task.")
-
-        # Mirrors the DB's own ck_v2_tasks_planned_end_after_start CHECK
-        # constraint direction (planned_end_date >= planned_start_date),
-        # validated here in Python before any write so a rejected
-        # reschedule leaves the task exactly as it was.
-        if new_planned_end_date < new_planned_start_date:
-            raise HTTPException(422, "The new planned end date cannot be before the new planned start date.")
+        self._validate_dates(new_planned_start_date, new_planned_end_date)
 
         before_start = task.planned_start_date
         before_end = task.planned_end_date
+        # Planned before the task itself is rewritten: the shifts are
+        # measured from its old dates.
+        dependents = self._dependent_shifts(project, task, new_planned_start_date, new_planned_end_date) if move_dependents else []
 
         task.planned_start_date = new_planned_start_date
         task.planned_end_date = new_planned_end_date
         self.db.add(task)
 
         occurred_at = datetime.now(timezone.utc)
-        self.db.add(V2AuditEvent(
-            actor_user_id=actor.id,
-            action="TASK_RESCHEDULED",
-            entity_type="task",
-            entity_id=task.id,
-            project_id=project.id,
-            source="portal",
-            before_json={
-                "planned_start_date": before_start.isoformat() if before_start else None,
-                "planned_end_date": before_end.isoformat() if before_end else None,
-            },
-            after_json={
-                "planned_start_date": new_planned_start_date.isoformat(),
-                "planned_end_date": new_planned_end_date.isoformat(),
-            },
-            reason=clean_reason,
-            occurred_at=occurred_at,
-        ))
+        self._audit(actor, project, task, (before_start, before_end), (new_planned_start_date, new_planned_end_date), clean_reason, occurred_at)
+        # Each task that moves with it keeps its own audit row, so the
+        # calendar shows it as moved and the weekly report lists it, with
+        # the reason saying which change moved it.
+        for row, shift in dependents:
+            row.planned_start_date = shift.to_start
+            row.planned_end_date = shift.to_end
+            self.db.add(row)
+            self._audit(actor, project, row, (shift.from_start, shift.from_end), (shift.to_start, shift.to_end),
+                        f"Moved with {task.original_code}: {clean_reason}", occurred_at, moved_with=task)
         self.db.flush()
 
+        # One notification for the whole change, not one per moved task.
         OutboxService(self.db).emit(
             event_type="task.rescheduled",
             aggregate_type="task",
@@ -157,6 +229,7 @@ class TaskRescheduleService:
                 "planned_start_date": new_planned_start_date.isoformat(),
                 "planned_end_date": new_planned_end_date.isoformat(),
                 "reason": clean_reason,
+                "dependents_moved": len(dependents),
             },
             # A task can legitimately be rescheduled more than once, unlike
             # task_lifecycle.py's status-change key (fixed per
@@ -175,4 +248,5 @@ class TaskRescheduleService:
             self.db.rollback()
             raise
         self.db.refresh(task)
+        task.moved_dependents = [self._shift_out(row, shift) for row, shift in dependents]
         return task

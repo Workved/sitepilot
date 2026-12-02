@@ -8,7 +8,7 @@ import { targetSummary } from "./components/calendar/TargetsPanel";
 import { TaskScheduleCard } from "./components/TaskScheduleCard";
 
 vi.mock("../../api/targetsApi", () => ({ targetsApi: { create: vi.fn(), clear: vi.fn(), list: vi.fn(), scheduleChanges: vi.fn() } }));
-vi.mock("../../api/taskExecutionApi", () => ({ taskExecutionApi: { reschedule: vi.fn() } }));
+vi.mock("../../api/taskExecutionApi", () => ({ taskExecutionApi: { reschedule: vi.fn(), previewReschedule: vi.fn() } }));
 
 const today = localDay("2026-11-26");
 const task = overrides => ({ id: "t1", original_code: "T001", title: "Wiring", phase: "Electrical", lifecycle_status: "in_progress",
@@ -66,12 +66,18 @@ describe("Task schedule card", () => {
 
   it("changes planned dates only with a reason, and only for leads", async () => {
     taskExecutionApi.reschedule.mockResolvedValue({});
+    taskExecutionApi.previewReschedule.mockResolvedValue({ dependents: [] });
     const { unmount } = render(<TaskScheduleCard projectId="p1" detail={detail} user={supervisor} roles={["site_supervisor"]} onChanged={vi.fn()}/>);
     fireEvent.click(screen.getByRole("button", { name: /Change planned dates/ }));
-    fireEvent.change(screen.getByLabelText("New end"), { target: { value: "2026-12-04" } });
-    fireEvent.change(screen.getByLabelText("Why the dates are changing"), { target: { value: "Tiles delivered late" } });
-    fireEvent.click(screen.getByRole("button", { name: "Change dates" }));
-    await waitFor(() => expect(taskExecutionApi.reschedule).toHaveBeenCalledWith("p1", "t1", { new_planned_start_date: "2026-11-20", new_planned_end_date: "2026-12-04", reason: "Tiles delivered late" }));
+    fireEvent.change(screen.getByLabelText("End"), { target: { value: "2026-12-04" } });
+    // No reason yet: nothing is sent.
+    fireEvent.click(screen.getByRole("button", { name: "Save dates" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/reason/i);
+    expect(taskExecutionApi.reschedule).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Material delay" }));
+    fireEvent.change(screen.getByLabelText("Details"), { target: { value: "Tiles delivered late" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save dates" }));
+    await waitFor(() => expect(taskExecutionApi.reschedule).toHaveBeenCalledWith("p1", "t1", { new_planned_start_date: "2026-11-20", new_planned_end_date: "2026-12-04", reason: "Material delay: Tiles delivered late", move_dependents: false }));
     unmount();
     render(<TaskScheduleCard projectId="p1" detail={detail} user={{ id: "u-emp", role: "internal_employee" }} roles={["internal_employee"]} onChanged={vi.fn()}/>);
     expect(screen.queryByRole("button", { name: /Change planned dates/ })).toBeNull();

@@ -58,6 +58,8 @@ from app.schemas.execution_tasks import (
     TaskReadinessDeclarationOut,
     TaskReadinessOut,
     TaskRescheduleIn,
+    TaskReschedulePreviewIn,
+    TaskReschedulePreviewOut,
     TaskRescheduleOut,
     TaskStatusTransitionIn,
     TaskSupportAssignmentCreateIn,
@@ -758,6 +760,24 @@ def reschedule_task(
         new_planned_start_date=payload.new_planned_start_date,
         new_planned_end_date=payload.new_planned_end_date,
         reason=payload.reason,
+        move_dependents=payload.move_dependents,
+    )
+
+
+@router.post("/{project_id}/tasks/{task_id}/reschedule/preview", response_model=TaskReschedulePreviewOut)
+def preview_task_reschedule(
+    project_id: uuid.UUID,
+    task_id: uuid.UUID,
+    payload: TaskReschedulePreviewIn,
+    actor: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """What a reschedule would move - the task and every not-yet-started
+    task waiting on it - without saving anything."""
+    return TaskRescheduleService(db).preview(
+        project_id, task_id, actor,
+        new_planned_start_date=payload.new_planned_start_date,
+        new_planned_end_date=payload.new_planned_end_date,
     )
 
 

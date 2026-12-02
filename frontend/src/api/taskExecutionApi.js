@@ -23,6 +23,8 @@ export const taskExecutionApi = {
   // it cover. Read access is any active project member; deciding is PM/Admin.
   // Formal change to a task's planned dates; a reason is required and it is audited.
   reschedule: (projectId, taskId, payload) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/reschedule`, { method: "POST", body: JSON.stringify(payload) }),
+  // What a reschedule would move (the task and the tasks waiting on it), without saving.
+  previewReschedule: (projectId, taskId, payload) => api(`/api/v2/projects/${projectId}/tasks/${taskId}/reschedule/preview`, { method: "POST", body: JSON.stringify(payload) }),
   listExternalApprovals: projectId => api(`/api/v2/projects/${projectId}/external-approvals`),
   decideExternalApproval: (projectId, approvalId, payload) => api(`/api/v2/projects/${projectId}/external-approvals/${approvalId}/decision`, { method: "POST", body: JSON.stringify(payload) }),
   assignExternalApproval: (projectId, approvalId, payload) => api(`/api/v2/projects/${projectId}/external-approvals/${approvalId}/assign`, { method: "POST", body: JSON.stringify(payload) }),

@@ -215,12 +215,43 @@ class TaskRescheduleIn(BaseModel):
     # itself (mirrors task_lifecycle.py's transition() cancel-reason check),
     # not here.
     reason: str | None = Field(default=None, max_length=2000)
+    # Also move the not-yet-started tasks that wait on this one, keeping
+    # the plan's gaps (see services/task_schedule_cascade.py).
+    move_dependents: bool = False
 
     @field_validator("reason")
     @classmethod
     def normalize_reason(cls, value: str | None) -> str | None:
         cleaned = (value or "").strip()
         return cleaned or None
+
+
+class TaskReschedulePreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    new_planned_start_date: date
+    new_planned_end_date: date
+
+
+class TaskShiftOut(BaseModel):
+    """One task that moves with a reschedule: where it was, where it goes."""
+    task_id: uuid.UUID
+    original_code: str
+    title: str
+    lifecycle_status: str
+    from_start: date
+    from_end: date
+    to_start: date
+    to_end: date
+    days: int
+
+
+class TaskReschedulePreviewOut(BaseModel):
+    task_id: uuid.UUID
+    from_start: date | None
+    from_end: date | None
+    to_start: date
+    to_end: date
+    dependents: list[TaskShiftOut]
 
 
 class TaskRescheduleOut(BaseModel):
@@ -236,6 +267,7 @@ class TaskRescheduleOut(BaseModel):
     planned_end_date: date | None
     created_at: datetime
     updated_at: datetime
+    moved_dependents: list[TaskShiftOut] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
 

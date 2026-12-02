@@ -242,6 +242,24 @@ class TaskRescheduleApiTests(unittest.TestCase):
             )
             session.add(template_task)
             session.flush()
+            # A short chain behind T001 for "move the tasks that wait on
+            # it": T001 -> T002 -> T003 (finish-to-start).
+            chain = [template_task]
+            for number, (start_day, end_day) in ((2, (2, 3)), (3, (4, 5))):
+                follower = V2TemplateTask(
+                    template_version_id=published.id, code=f"T00{number}", sequence_no=number, title=f"Task T00{number}",
+                    schedule_classification="execution", planned_start_day=start_day, planned_end_day=end_day,
+                    applicability="mandatory", task_class="standard", task_kind="work",
+                    evidence_required=False, duration_days=end_day - start_day + 1, phase="Setup", category="Site",
+                )
+                session.add(follower)
+                session.flush()
+                session.add(V2TemplateTaskDependency(
+                    template_version_id=published.id, predecessor_task_id=chain[-1].id, successor_task_id=follower.id,
+                    dependency_type="finish_to_start", blocking=True, rule_text=f"{chain[-1].code} blocks T00{number}",
+                    sequence_no=number - 1,
+                ))
+                chain.append(follower)
             self.published_version_id = published.id
 
     def create_draft(self, **overrides):
@@ -275,6 +293,73 @@ class TaskRescheduleApiTests(unittest.TestCase):
             return session.scalar(
                 select(Task).where(Task.project_id == uuid.UUID(project_id), Task.original_code == "T001")
             )
+
+    def task_by_code(self, project_id: str, code: str) -> Task:
+        with self.Session() as session:
+            return session.scalar(
+                select(Task).where(Task.project_id == uuid.UUID(project_id), Task.original_code == code)
+            )
+
+    # ---- moving the tasks that wait on it -----------------------------
+
+    def test_preview_lists_the_waiting_tasks_without_saving(self):
+        project = self.activate_project()
+        t1, t2, t3 = (self.task_by_code(project["id"], code) for code in ("T001", "T002", "T003"))
+        self.act_as_pm()
+        response = self.client.post(
+            f"/api/v2/projects/{project['id']}/tasks/{t1.id}/reschedule/preview",
+            json={"new_planned_start_date": (t1.planned_start_date + timedelta(days=4)).isoformat(),
+                  "new_planned_end_date": (t1.planned_end_date + timedelta(days=4)).isoformat()},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual([row["original_code"] for row in body["dependents"]], ["T002", "T003"])
+        self.assertEqual([row["days"] for row in body["dependents"]], [4, 4])
+        self.assertEqual(body["dependents"][0]["to_start"], (t2.planned_start_date + timedelta(days=4)).isoformat())
+        # Nothing saved.
+        self.assertEqual(self.task_by_code(project["id"], "T003").planned_start_date, t3.planned_start_date)
+
+    def test_preview_needs_scheduling_authority(self):
+        project = self.activate_project()
+        t1 = self.task_t001(project["id"])
+        self.act_as_internal()
+        response = self.client.post(
+            f"/api/v2/projects/{project['id']}/tasks/{t1.id}/reschedule/preview",
+            json={"new_planned_start_date": t1.planned_start_date.isoformat(), "new_planned_end_date": t1.planned_end_date.isoformat()},
+        )
+        self.assertIn(response.status_code, (403, 404))
+
+    def test_move_dependents_moves_the_chain_with_one_notification(self):
+        project = self.activate_project()
+        t1, t2, t3 = (self.task_by_code(project["id"], code) for code in ("T001", "T002", "T003"))
+        self.act_as_supervisor()
+        response = self.client.post(
+            f"/api/v2/projects/{project['id']}/tasks/{t1.id}/reschedule",
+            json={"new_planned_start_date": (t1.planned_start_date + timedelta(days=2)).isoformat(),
+                  "new_planned_end_date": (t1.planned_end_date + timedelta(days=2)).isoformat(),
+                  "reason": "Site handed over late.", "move_dependents": True},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([row["original_code"] for row in response.json()["moved_dependents"]], ["T002", "T003"])
+        moved2, moved3 = self.task_by_code(project["id"], "T002"), self.task_by_code(project["id"], "T003")
+        self.assertEqual(moved2.planned_start_date, t2.planned_start_date + timedelta(days=2))
+        self.assertEqual(moved3.planned_end_date, t3.planned_end_date + timedelta(days=2))
+        with self.Session() as session:
+            audits = session.scalars(select(V2AuditEvent).where(V2AuditEvent.action == "TASK_RESCHEDULED", V2AuditEvent.entity_id == t3.id)).all()
+            self.assertEqual(len(audits), 1)
+            self.assertEqual(audits[0].reason, "Moved with T001: Site handed over late.")
+            self.assertEqual(audits[0].after_json["moved_with_task_id"], str(t1.id))
+            events = session.scalars(select(OutboxEvent).where(OutboxEvent.event_type == "task.rescheduled")).all()
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0].payload["dependents_moved"], 2)
+
+    def test_without_move_dependents_only_the_task_moves(self):
+        project = self.activate_project()
+        t1, t2 = self.task_t001(project["id"]), self.task_by_code(project["id"], "T002")
+        response = self.reschedule(project["id"], t1.id, t1.planned_start_date + timedelta(days=2), t1.planned_end_date + timedelta(days=2))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["moved_dependents"], [])
+        self.assertEqual(self.task_by_code(project["id"], "T002").planned_start_date, t2.planned_start_date)
 
     def reschedule(self, project_id, task_id, new_start, new_end, reason="Client requested a delay."):
         payload = {
