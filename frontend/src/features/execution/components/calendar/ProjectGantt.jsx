@@ -1,7 +1,9 @@
 import "@svar-ui/react-gantt/all.css";
 import { Gantt, Tooltip, Willow } from "@svar-ui/react-gantt";
-import { ChevronDown, Lock } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Lock, Maximize2, Minimize2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { LAYER } from "../../../../components/ui";
 import { plannedRange } from "../executionViewHelpers";
 import { formatDay, groupByPhase, taskState, TONES } from "./calendarModel";
 import { daysFrom, phaseSchedule, projectSchedule, TARGET_STYLE, targetLabel, taskSchedule } from "./scheduleModel";
@@ -35,7 +37,7 @@ const isoOf = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padSt
 /** API tasks -> SVAR rows and links. Each row spans everything it draws -
  *  plan, actual, original plan and target - so nothing is clipped; the bar
  *  template then places the tracks inside that span. */
-export function toGanttData(tasks, today, { changes = [], targets = [], project = null } = {}) {
+export function toGanttData(tasks, today, { changes = [], targets = [], project = null, collapsed = false } = {}) {
   const rows = [];
   const links = [];
   const changeByTask = new Map(changes.map(change => [change.task_id, change]));
@@ -55,7 +57,7 @@ export function toGanttData(tasks, today, { changes = [], targets = [], project 
   for (const group of groupByPhase(tasks.filter(task => plannedRange(task)))) {
     const phaseId = `phase:${group.phase}`;
     const phase = phaseSchedule(group.tasks, today);
-    rows.push({ id: phaseId, text: group.phase, type: "summary", open: true, progress: group.pct, isPhase: true, count: group.tasks.length, schedule: phase });
+    rows.push({ id: phaseId, text: group.phase, type: "summary", open: !collapsed, progress: group.pct, isPhase: true, count: group.tasks.length, schedule: phase });
     for (const task of group.tasks) {
       const state = taskState(task, today);
       const schedule = taskSchedule(task, today, changeByTask.get(task.id), targetByTask.get(task.id));
@@ -173,10 +175,68 @@ const COLUMNS = [
   { id: "start", header: "Plan start", width: 100, align: "center", cell: StartCell },
 ];
 
+const ROW = 48;
+const HEADER = 60; // two 30px scale rows
+
+// Drag the timeline with the mouse to move around it, like a map. A drag
+// never opens a task: the click that ends it is swallowed. Touch already
+// scrolls natively, and the scrollbars keep working as usual.
+function useDragToPan(ref, enabled) {
+  useEffect(() => {
+    const root = ref.current;
+    if (!root || !enabled) return undefined;
+    let drag = null;
+    let swallowClick = false;
+    function down(event) {
+      if (event.button !== 0 || event.pointerType !== "mouse") return;
+      const chart = event.target.closest?.(".wx-chart");
+      if (!chart || !root.contains(chart)) return;
+      const box = chart.getBoundingClientRect();
+      if (event.clientY > box.top + chart.clientHeight || event.clientX > box.left + chart.clientWidth) return; // on a scrollbar
+      const scroller = root.querySelector(".wx-gantt");
+      drag = { x: event.clientX, y: event.clientY, left: chart.scrollLeft, top: scroller?.scrollTop ?? 0, chart, scroller, moving: false };
+      swallowClick = false;
+    }
+    function move(event) {
+      if (!drag) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!drag.moving && Math.hypot(dx, dy) < 5) return;
+      if (!drag.moving) { drag.moving = true; root.classList.add("is-panning"); }
+      drag.chart.scrollLeft = drag.left - dx;
+      if (drag.scroller) drag.scroller.scrollTop = drag.top - dy;
+    }
+    function up() {
+      if (!drag) return;
+      swallowClick = drag.moving;
+      drag = null;
+      root.classList.remove("is-panning");
+      setTimeout(() => { swallowClick = false; }, 0);
+    }
+    function click(event) {
+      if (swallowClick) { event.stopPropagation(); event.preventDefault(); swallowClick = false; }
+    }
+    root.addEventListener("pointerdown", down);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    root.addEventListener("click", click, true);
+    return () => {
+      root.removeEventListener("pointerdown", down);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      root.removeEventListener("click", click, true);
+      root.classList.remove("is-panning");
+    };
+  }, [ref, enabled]);
+}
+
 export function ProjectGantt({ tasks, project, zoom = "day", todaySignal = 0, onOpenTask, changes = [], targets = [] }) {
   const [api, setApi] = useState(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const chartBox = useRef(null);
   const today = todayLocal();
-  const { rows, links } = useMemo(() => toGanttData(tasks, today, { changes, targets, project }), [tasks, changes, targets, project]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { rows, links } = useMemo(() => toGanttData(tasks, today, { changes, targets, project, collapsed }), [tasks, changes, targets, project, collapsed]); // eslint-disable-line react-hooks/exhaustive-deps
   const tooltip = useMemo(() => makeTooltip(new Map(rows.map(row => [row.id, row]))), [rows]);
   const undated = useMemo(() => tasks.filter(task => !plannedRange(task)), [tasks]);
   const handover = localDay(project?.target_handover_date);
@@ -185,9 +245,23 @@ export function ProjectGantt({ tasks, project, zoom = "day", todaySignal = 0, on
   // Day zoom: shade today's column as well as weekends.
   const highlight = (date, unit) => (unit === "day" && date.getTime() === todayKey ? "siteops-today" : highlightWeekends(date, unit));
   const config = ZOOMS[zoom] || ZOOMS.week;
+  const phaseCount = rows.filter(row => row.isPhase).length;
+  const taskCount = rows.filter(row => row.source).length;
+  // Rows shown: phases count, their tasks only while the phases are open.
+  const visibleRows = collapsed ? rows.filter(row => !row.parent).length : rows.length;
+
+  useDragToPan(chartBox, rows.length > 0);
 
   // Open on today, and the Today button scrolls back to it.
   useEffect(() => { api?.exec?.("scroll-chart", { date: plusDays(today, -7) }); }, [api, todaySignal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Escape leaves full screen, unless a task drawer is open over it.
+  useEffect(() => {
+    if (!fullscreen) return undefined;
+    const onKey = event => { if (event.key === "Escape" && !document.querySelector("body > aside")) setFullscreen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [fullscreen]);
 
   function init(ganttApi) {
     setApi(ganttApi);
@@ -195,16 +269,39 @@ export function ProjectGantt({ tasks, project, zoom = "day", todaySignal = 0, on
     ganttApi.on("select-task", ev => { const id = String(ev.id || ""); if (id && !/^(phase|target):|^project$/.test(id)) onOpenTask(ev.id); });
   }
 
-  return <div className="grid gap-3">
-    {rows.length > 0 && <div className="siteops-gantt overflow-hidden rounded-[20px] border border-line bg-white" style={{ height: Math.min(Math.max(rows.length * 48 + 70, 200), 720) }} data-testid="svar-gantt">
+  // The chart is as tall as its rows, but never taller than the screen, so
+  // the rows scroll inside it with the dates header always in view.
+  const fits = visibleRows * ROW + HEADER + 2;
+  const height = fullscreen ? undefined : `min(${Math.max(fits, 200)}px, max(360px, calc(100dvh - 160px)))`;
+  const toolButton = "flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-slate-700 hover:bg-slate-100";
+
+  const card = rows.length > 0 && <div className={`flex flex-col overflow-hidden rounded-[20px] border border-line bg-white ${fullscreen ? "h-full shadow-2xl" : ""}`}>
+    <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5">
+      <span className="text-xs text-slate-500">{plural(taskCount, "task")}{phaseCount > 0 ? ` in ${plural(phaseCount, "phase")}` : ""} <span className="hidden text-slate-400 md:inline">· drag the timeline to move around, scroll for more rows</span></span>
+      <div className="ml-auto flex items-center gap-0.5">
+        {phaseCount > 0 && <button type="button" onClick={() => setCollapsed(value => !value)} className={toolButton} aria-pressed={collapsed}>
+          {collapsed ? <ChevronsUpDown size={14} aria-hidden="true"/> : <ChevronsDownUp size={14} aria-hidden="true"/>}{collapsed ? "Expand phases" : "Collapse phases"}
+        </button>}
+        <button type="button" onClick={() => setFullscreen(value => !value)} className={toolButton} title={fullscreen ? "Exit full screen (Esc)" : "Full screen"}>
+          {fullscreen ? <Minimize2 size={14} aria-hidden="true"/> : <Maximize2 size={14} aria-hidden="true"/>}{fullscreen ? "Exit full screen" : "Full screen"}
+        </button>
+      </div>
+    </div>
+    <div ref={chartBox} className={`siteops-gantt relative ${fullscreen ? "min-h-0 flex-1" : ""}`} style={{ height }} data-testid="svar-gantt">
       <Willow>
         <Tooltip api={api} content={tooltip}>
           <Gantt key={zoom} init={init} readonly tasks={rows} links={links} columns={COLUMNS} scales={scalesWithToday(zoom, today)} lengthUnit={config.lengthUnit}
-            cellWidth={config.cellWidth} cellHeight={48} scaleHeight={30} start={range.start} end={range.end} gridWidth={560}
+            cellWidth={config.cellWidth} cellHeight={ROW} scaleHeight={30} start={range.start} end={range.end} gridWidth={560}
             highlightTime={highlight} taskTemplate={TaskBar}/>
         </Tooltip>
       </Willow>
-    </div>}
+    </div>
+  </div>;
+
+  return <div className="grid gap-3">
+    {card && (fullscreen
+      ? createPortal(<div className={`fixed inset-0 ${LAYER.overlay} bg-slate-950/40 p-2 sm:p-4`} role="dialog" aria-label="Gantt, full screen">{card}</div>, document.body)
+      : card)}
     {undated.length > 0 && <UnscheduledTasks tasks={undated} onOpenTask={onOpenTask}/>}
   </div>;
 }
