@@ -184,6 +184,10 @@ class ProjectBaselineService:
         from app.services.project_task_references import link_draft_files_to_live_tasks
 
         link_draft_files_to_live_tasks(self.db, task_by_project_task_id)
+        # So do their subtasks, as a checklist on each live task.
+        from app.services.task_subtasks import copy_draft_subtasks_to_live_tasks
+
+        copy_draft_subtasks_to_live_tasks(self.db, included_tasks, task_by_project_task_id)
 
         for dependency in included_dependencies:
             predecessor = task_by_project_task_id.get(dependency.predecessor_project_task_id)

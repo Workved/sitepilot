@@ -64,7 +64,7 @@ describe("AddRunningTaskModal", () => {
     await waitFor(() => expect(projectsApi.addRunningTask).toHaveBeenCalledWith("p1", {
       title: "Lobby patch", description: null, phase: "Electrical", category: "Wiring and conduits",
       planned_start_date: "2026-08-05", planned_end_date: "2026-08-07", evidence_required: false,
-      after_task_id: "t1", reason: "Client asked", add_to_template: false,
+      after_task_id: "t1", reason: "Client asked", add_to_template: false, subtasks: [],
     }));
     expect(await screen.findByText(/MANUAL-001 · Lobby patch was added/)).toBeInTheDocument();
     expect(onAdded).toHaveBeenCalled();

@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarClock, GitBranch, History, ShieldAlert, ShieldCheck, User, Users } from "lucide-react";
+import { AlertTriangle, CalendarClock, GitBranch, History, Pencil, ShieldAlert, ShieldCheck, User, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { taskExecutionApi } from "../../../api/taskExecutionApi";
 import { Button, Field, LoadingSpinner, Modal, Textarea } from "../../../components/ui";
@@ -16,6 +16,8 @@ import { canAddTasks } from "../../projects/components/TaskScope";
 import { projectsApi } from "../../../api/projectsApi";
 import { TaskVendorDelegationForm } from "./TaskVendorDelegationForm";
 import { TaskScheduleCard } from "./TaskScheduleCard";
+import { canShapeSubtasks, TaskSubtasks } from "./TaskSubtasks";
+import { EditTaskModal } from "./EditTaskModal";
 import { targetsApi } from "../../../api/targetsApi";
 import { roleNames } from "../../../utils/projectTeam";
 
@@ -135,8 +137,9 @@ export function forwardTargetsFor(detail, user, roles) {
 // required. Applies to work tasks and approval-gate tasks alike; only
 // milestones (never submitted by hand) are exempt. Returns null when the task
 // can be submitted for review, otherwise which precondition is unmet.
-export function submitBlocker(detail) {
+export function submitBlocker(detail, openSubtasks = 0) {
   if (detail.task_kind === "milestone") return null;
+  if (openSubtasks > 0) return "subtasks";
   const unreviewed = (detail.progress_updates || []).filter(update => update.reviewed_at == null);
   if (!unreviewed.length) return "progress";
   if (detail.evidence_required && !unreviewed.some(update => (update.evidence || []).length > 0)) return "evidence";
@@ -144,6 +147,7 @@ export function submitBlocker(detail) {
 }
 
 const SUBMIT_BLOCKER_MESSAGE = {
+  subtasks: "Tick off every subtask before submitting for review.",
   progress: "Log a new progress update (a note and/or evidence) below before submitting for review.",
   evidence: "This task requires evidence. Attach a photo or PDF to a new progress update below before submitting for review.",
 };
@@ -447,7 +451,7 @@ function Facts({ items }) {
 
 // --- Overview: read-only / summary. ---
 
-function OverviewPane({ task, detail, project, candidates, externalApprovals, onDownloadReference, projectId, canManageReferences, onReferencesChanged }) {
+function OverviewPane({ onEdit, task, detail, project, candidates, externalApprovals, onDownloadReference, projectId, canManageReferences, onReferencesChanged }) {
   const activeAssignments = (detail.support_assignments || []).filter(a => a.status === "active");
   const nameFor = employeeId => candidates?.find(c => c.employee_id === employeeId)?.name || "Assigned";
   const supervisor = primaryResponsible(project);
@@ -471,6 +475,7 @@ function OverviewPane({ task, detail, project, candidates, externalApprovals, on
 
       <Card title="Instructions">
         <p className="text-sm leading-6 text-slate-600">{detail.description || "No specific instructions added."}</p>
+        {onEdit && <Button size="sm" variant="secondary" className="mt-3" onClick={onEdit}><Pencil size={14}/> Edit task</Button>}
         {detail.added_after_start && <p className="mt-3 flex items-start gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-800">
           <CalendarClock size={13} className="mt-0.5 shrink-0"/> Added after the project started{detail.added_by_name ? ` by ${detail.added_by_name}` : ""}{detail.added_reason ? `: ${detail.added_reason}` : ""}
         </p>}
@@ -661,6 +666,9 @@ export function TaskDetailContent({ projectId, project, task, user, roles, candi
   const [error, setError] = useState("");
   const [transitioning, setTransitioning] = useState("");
   const [earlyStartOpen, setEarlyStartOpen] = useState(false);
+  const [subtaskCounts, setSubtaskCounts] = useState({ done: 0, total: 0 });
+  const [editingTask, setEditingTask] = useState(false);
+  const openSubtasks = subtaskCounts.total - subtaskCounts.done;
 
   async function load() {
     setLoading(true);
@@ -738,7 +746,7 @@ export function TaskDetailContent({ projectId, project, task, user, roles, candi
       return;
     }
     const targets = forwardTargetsFor(detail, user, roles);
-    const blockerReason = submitBlocker(detail);
+    const blockerReason = submitBlocker(detail, openSubtasks);
     const early = isEarlyStart(detail);
     if (detail.readiness?.state === "blocked" && targets.includes("ready")) {
       onFooterState({ helpText: "Cannot mark ready yet. Resolve dependencies/approvals first.", tone: "red", primary: { label: "Mark Ready", disabled: true }, secondary: null });
@@ -786,14 +794,16 @@ export function TaskDetailContent({ projectId, project, task, user, roles, candi
     }
     onFooterState({ helpText: "No action available for your role right now.", tone: "gray", primary: null, secondary: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail, user, roles, transitioning, project]);
+  }, [detail, user, roles, transitioning, project, openSubtasks]);
 
   if (loading) return <div className="grid min-h-32 place-items-center"><LoadingSpinner label="Loading task detail..."/></div>;
   if (!detail) return <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-bold text-rose-700">{error || "Task detail unavailable."}</div>;
 
   const forwardTargets = forwardTargetsFor(detail, user, roles);
   const showCancel = canCancel(user, roles) && CANCELLABLE_STATUSES.includes(detail.lifecycle_status);
-  const blocker = submitBlocker(detail);
+  const blocker = submitBlocker(detail, openSubtasks);
+  // The PM, Supervisor and admins can edit the task itself (this project only).
+  const canEditTask = canShapeSubtasks(user, roles) && detail.lifecycle_status !== "cancelled";
   const earlyStart = isEarlyStart(detail);
   // Terminal = no further outgoing transitions - none of the execution
   // controls below apply anymore. `rejected` is deliberately excluded: the
@@ -807,7 +817,10 @@ export function TaskDetailContent({ projectId, project, task, user, roles, candi
         ask for an early start from any tab. */}
     {earlyStartOpen && <EarlyStartModal task={detail} onConfirm={startEarly} onClose={() => setEarlyStartOpen(false)}/>}
 
-    {activeTab === "overview" && <OverviewPane task={task} detail={detail} project={project} candidates={candidates} externalApprovals={externalApprovals} onDownloadReference={file => taskExecutionApi.downloadTaskReference(projectId, task.id, file.id)}
+    {activeTab !== "activity" && <TaskSubtasks key={task.id} projectId={projectId} task={detail} user={user} roles={roles} onCounts={setSubtaskCounts}/>}
+    {editingTask && <EditTaskModal projectId={projectId} task={{ ...task, ...detail }} onClose={() => setEditingTask(false)} onSaved={async () => { setEditingTask(false); await refreshAll(); }}/>}
+
+    {activeTab === "overview" && <OverviewPane onEdit={canEditTask ? () => setEditingTask(true) : undefined} task={task} detail={detail} project={project} candidates={candidates} externalApprovals={externalApprovals} onDownloadReference={file => taskExecutionApi.downloadTaskReference(projectId, task.id, file.id)}
       projectId={projectId} canManageReferences={canAddTasks(user) && !["completed", "cancelled"].includes(detail.lifecycle_status)} onReferencesChanged={load}/>}
 
     {activeTab === "actions" && <ActionFormsPane

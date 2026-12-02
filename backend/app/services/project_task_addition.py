@@ -137,7 +137,7 @@ class TemplateTaskPromotion:
         return f"{prefix}{number:0{width}d}", sequence
 
     def add(self, actor: User, project: V2Project, *, title: str, description: str | None, phase: str, category: str,
-            start_day: int, end_day: int, evidence_required: bool, reason: str) -> dict:
+            start_day: int, end_day: int, evidence_required: bool, reason: str, subtasks: list[str] | None = None) -> dict:
         """Clone, add the task, publish. Each step commits on its own (the
         template commands own their transactions), so a failure part-way
         returns an error description instead of raising."""
@@ -161,7 +161,7 @@ class TemplateTaskPromotion:
                 code=code, sequence_no=sequence, title=title, description=description,
                 schedule_classification="execution", planned_start_day=start_day, planned_end_day=end_day,
                 phase=phase, category=category, evidence_required=evidence_required,
-                duration_days=end_day - start_day + 1, revision_token=concurrency_token(draft),
+                duration_days=end_day - start_day + 1, subtasks=list(subtasks or []), revision_token=concurrency_token(draft),
             ))
             published = TemplatePublishService(self.db).publish(actor, draft_id, TemplatePublishRequest(
                 revision_token=created.revision_token, change_note=note,
@@ -249,6 +249,10 @@ class ProjectTaskAdditionService:
         )
         self.db.add(task)
         self.db.flush()
+        if payload.subtasks:
+            from app.services.task_subtasks import add_subtasks_to_new_task
+
+            add_subtasks_to_new_task(self.db, task, payload.subtasks, actor)
         if predecessor is not None:
             self.db.add(TaskDependency(
                 project_id=project.id, baseline_id=baseline.id, project_dependency_id=None,
@@ -279,6 +283,7 @@ class ProjectTaskAdditionService:
             result["template"] = promotion.add(
                 actor, project, title=task.title, description=task.description, phase=task.phase, category=task.category,
                 start_day=start_day, end_day=end_day, evidence_required=task.evidence_required, reason=payload.reason,
+                subtasks=payload.subtasks,
             )
         return result
 

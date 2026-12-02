@@ -3,6 +3,8 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.template_task_mutation_schemas import MAX_SUBTASKS, clean_subtasks
+
 
 class ProjectManualTaskCreateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -15,6 +17,12 @@ class ProjectManualTaskCreateIn(BaseModel):
     reason: str = Field(min_length=1, max_length=2000)
     # Admin only: also publish a new template version with this task.
     add_to_template: bool = False
+    subtasks: list[str] = Field(default_factory=list, max_length=MAX_SUBTASKS)
+
+    @field_validator("subtasks")
+    @classmethod
+    def normalize_subtasks(cls, value: list[str]) -> list[str]:
+        return clean_subtasks(value)
 
     @field_validator("title", "phase", "category", "reason")
     @classmethod
@@ -66,6 +74,12 @@ class RunningProjectTaskAddIn(BaseModel):
     after_task_id: uuid.UUID | None = None
     reason: str = Field(min_length=1, max_length=2000)
     add_to_template: bool = False
+    subtasks: list[str] = Field(default_factory=list, max_length=MAX_SUBTASKS)
+
+    @field_validator("subtasks")
+    @classmethod
+    def normalize_subtasks(cls, value: list[str]) -> list[str]:
+        return clean_subtasks(value)
 
     @field_validator("title", "phase", "category", "reason")
     @classmethod

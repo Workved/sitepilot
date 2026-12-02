@@ -1,8 +1,9 @@
-import { CalendarClock, ChevronDown, Pencil, Sparkles, Trash2 } from "lucide-react";
+import { CalendarClock, ChevronDown, ListChecks, Pencil, Sparkles, SquarePen, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { actorProjectRoles } from "../TaskDetailContent";
 import { actualDates, ChangeDatesModal, daysBetweenIso, shortDate } from "../ChangeDatesModal";
 import { RemoveTaskModal } from "../RemoveTaskModal";
+import { EditTaskModal } from "../EditTaskModal";
 import { groupByPhase, taskState, TONES } from "./calendarModel";
 
 // The Execution calendar's List view: every task in a plain table, grouped
@@ -33,6 +34,7 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
   const [closed, setClosed] = useState(() => new Set());
   const [editing, setEditing] = useState(null); // { task, preset }
   const [removing, setRemoving] = useState(null);
+  const [editingTask, setEditingTask] = useState(null);
   const [notice, setNotice] = useState("");
 
   const groups = useMemo(() => groupByPhase(tasks), [tasks]);
@@ -74,7 +76,7 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
             <th className="w-52 px-3 py-2.5 font-normal">Plan</th>
             <th className="w-16 px-3 py-2.5 text-right font-normal">Days</th>
             <th className="w-40 px-3 py-2.5 font-normal">Waits on</th>
-            <th className="w-24 px-3 py-2.5"><span className="sr-only">Actions</span></th>
+            <th className="w-32 px-3 py-2.5"><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         {groups.map(group => {
@@ -106,6 +108,10 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
                     <span className="shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-xs tabular-nums text-slate-600">{task.original_code}</span>
                     <span className={`truncate ${task.lifecycle_status === "cancelled" ? "line-through" : "text-slate-950"}`}>{task.title}</span>
                     {task.added_after_start && <span className="shrink-0 rounded-full bg-blue-50 px-1.5 text-[11px] leading-5 text-blue-700">Added</span>}
+                    {task.subtasks_total > 0 && <span title={`${task.subtasks_done} of ${task.subtasks_total} subtasks done`}
+                      className={`flex shrink-0 items-center gap-1 rounded-full px-1.5 text-[11px] leading-5 tabular-nums ${task.subtasks_done === task.subtasks_total ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
+                      <ListChecks size={11} aria-hidden="true"/>{task.subtasks_done}/{task.subtasks_total}
+                    </span>}
                   </div>
                 </td>
                 <td className="px-3 py-2.5">
@@ -131,6 +137,8 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
                 </td>
                 <td className="px-3 py-2.5">
                   <div className="flex justify-end gap-0.5">
+                    {editable && <button type="button" onClick={event => { event.stopPropagation(); setEditingTask(task); }} title="Edit task" aria-label={`Edit ${task.original_code}`}
+                      className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-950"><SquarePen size={15}/></button>}
                     {editable && <button type="button" onClick={event => { event.stopPropagation(); setEditing({ task }); }} title="Change dates" aria-label={`Change dates for ${task.original_code}`}
                       className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-950"><CalendarClock size={15}/></button>}
                     {mayRemove && !finished && <button type="button" onClick={event => { event.stopPropagation(); setRemoving(task); }} title="Remove from project" aria-label={`Remove ${task.original_code} from project`}
@@ -145,6 +153,8 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
     </div>
 
     {editing && <ChangeDatesModal projectId={projectId} task={editing.task} preset={editing.preset} onClose={() => setEditing(null)} onSaved={afterSave}/>}
+    {editingTask && <EditTaskModal projectId={projectId} task={editingTask} onClose={() => setEditingTask(null)}
+      onSaved={async () => { setNotice(`${editingTask.original_code} was updated.`); setEditingTask(null); await onChanged?.(); }}/>}
     {removing && <RemoveTaskModal projectId={projectId} task={removing} waiting={(waitingOn.get(removing.id) || []).filter(item => !FINISHED.includes(item.lifecycle_status))} onClose={() => setRemoving(null)} onRemoved={afterRemove}/>}
   </section>;
 }

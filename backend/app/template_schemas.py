@@ -121,6 +121,7 @@ class TemplateTaskItem(BaseModel):
     evidence_required: bool
     evidence_instructions: str | None = None
     reference_files: list[TemplateReferenceFileItem] = Field(default_factory=list)
+    subtasks: list[str] = Field(default_factory=list)
     duration_days: int | None
     validation_state: Literal["valid", "invalid"]
     validation_issues: list[str]

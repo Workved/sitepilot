@@ -92,6 +92,7 @@ class TemplateTaskSummary:
     validation_state: str
     validation_issues: list[str]
     reference_files: list[dict[str, Any]] = field(default_factory=list)
+    subtasks: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -615,6 +616,7 @@ class TemplateRepository:
                     validation_state="invalid" if issues else "valid",
                     validation_issues=issues,
                     reference_files=references.get(task.id, []),
+                    subtasks=list(task.subtasks or []),
                 )
             )
         return TemplateTaskPage(items=items, total=total, page=page, page_size=page_size)

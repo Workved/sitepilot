@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, SmallInteger, Text, UniqueConstraint, func
+from sqlalchemy import JSON, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, SmallInteger, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -103,6 +103,9 @@ class V2ProjectTask(Base):
     task_kind: Mapped[str | None] = mapped_column(Text)
     evidence_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     duration_days: Mapped[int | None] = mapped_column(Integer)
+    # Subtasks copied from the template task (or typed in for a project
+    # task), as plain titles; they become live checklist rows at activation.
+    subtasks: Mapped[list] = mapped_column(JSON().with_variant(JSONB, "postgresql"), nullable=False, default=list, server_default="[]")
     source_type: Mapped[str] = mapped_column(Text, nullable=False, default="template")
     reason: Mapped[str | None] = mapped_column(Text)
     lifecycle_status: Mapped[str] = mapped_column(Text, nullable=False, default="draft")

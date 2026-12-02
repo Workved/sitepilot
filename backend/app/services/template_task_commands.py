@@ -48,6 +48,7 @@ TASK_FIELDS = (
     "evidence_required",
     "evidence_instructions",
     "duration_days",
+    "subtasks",
 )
 
 
@@ -77,7 +78,9 @@ def _normalize_code(value: str) -> str:
 
 
 def _snapshot(task: V2TemplateTask) -> dict[str, Any]:
-    return {field: getattr(task, field) for field in TASK_FIELDS}
+    snapshot = {field: getattr(task, field) for field in TASK_FIELDS}
+    snapshot["subtasks"] = list(snapshot["subtasks"] or [])
+    return snapshot
 
 
 def _audit_snapshot(task: V2TemplateTask) -> dict[str, Any]:
@@ -267,6 +270,8 @@ class TemplateTaskCommandService:
                     changes["code"] = _normalize_code(changes["code"])
                 if "title" in changes:
                     changes["title"] = changes["title"].strip()
+                if "subtasks" in changes and changes["subtasks"] is None:
+                    changes.pop("subtasks")
                 candidate = {**_snapshot(task), **changes}
                 if candidate == _snapshot(task):
                     raise _invalid_task(

@@ -10,6 +10,17 @@ from app.template_mutation_schemas import StrictTemplateMutationRequest
 
 
 ScheduleClassification = Literal["pre_activation", "execution"]
+MAX_SUBTASKS = 50
+MAX_SUBTASK_LENGTH = 300
+
+
+def clean_subtasks(values: list[str]) -> list[str]:
+    """Trim, drop blanks, and keep each subtask title to a sensible length."""
+    cleaned = [value.strip() for value in values if isinstance(value, str) and value.strip()]
+    for value in cleaned:
+        if len(value) > MAX_SUBTASK_LENGTH:
+            raise ValueError(f"A subtask can be at most {MAX_SUBTASK_LENGTH} characters.")
+    return cleaned
 TaskApplicability = Literal["mandatory", "conditional"]
 
 
@@ -29,7 +40,13 @@ class TemplateTaskCreateRequest(StrictTemplateMutationRequest):
     evidence_required: bool = False
     evidence_instructions: str | None = Field(default=None, max_length=2000)
     duration_days: int | None = Field(default=None, gt=0)
+    subtasks: list[str] = Field(default_factory=list, max_length=MAX_SUBTASKS)
     revision_token: str = Field(min_length=1, max_length=100)
+
+    @field_validator("subtasks")
+    @classmethod
+    def normalize_subtasks(cls, value: list[str]) -> list[str]:
+        return clean_subtasks(value)
 
     @field_validator("code", "title")
     @classmethod
@@ -64,6 +81,12 @@ class TemplateTaskUpdateRequest(StrictTemplateMutationRequest):
     evidence_required: bool | None = None
     evidence_instructions: str | None = Field(default=None, max_length=2000)
     duration_days: int | None = Field(default=None, gt=0)
+    subtasks: list[str] | None = Field(default=None, max_length=MAX_SUBTASKS)
+
+    @field_validator("subtasks")
+    @classmethod
+    def normalize_subtasks(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else clean_subtasks(value)
 
     @field_validator("code", "title")
     @classmethod
@@ -117,6 +140,7 @@ class TemplateTaskMutationItem(BaseModel):
     evidence_required: bool
     evidence_instructions: str | None = None
     duration_days: int | None
+    subtasks: list[str] = Field(default_factory=list)
 
 
 class TemplateTaskMutationResponse(BaseModel):

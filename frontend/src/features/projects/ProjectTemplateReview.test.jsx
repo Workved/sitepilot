@@ -239,7 +239,7 @@ describe("Project template review", () => {
     fireEvent.change(screen.getByLabelText("End day"), { target: { value: "11" } });
     fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Client-specific shutdown window." } });
     fireEvent.click(screen.getByRole("button", { name: /add manual task/i }));
-    await waitFor(() => expect(projectsApi.createManualTask).toHaveBeenCalledWith("p1", { title: "Coordinate weekend shutdown", phase: "Execution", category: "Site setup", planned_start_day: 10, planned_end_day: 11, reason: "Client-specific shutdown window.", add_to_template: false }));
+    await waitFor(() => expect(projectsApi.createManualTask).toHaveBeenCalledWith("p1", { title: "Coordinate weekend shutdown", phase: "Execution", category: "Site setup", planned_start_day: 10, planned_end_day: 11, reason: "Client-specific shutdown window.", add_to_template: false, subtasks: [] }));
     await waitFor(() => expect(projectsApi.templateReviewSummary).toHaveBeenCalledTimes(2));
   });
 

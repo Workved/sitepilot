@@ -97,6 +97,7 @@ class ProjectManualTaskService:
                 task_kind=None,
                 evidence_required=False,
                 duration_days=payload.planned_end_day - payload.planned_start_day + 1,
+                subtasks=list(payload.subtasks),
                 source_type="project_manual",
                 lifecycle_status="draft",
                 included=True,
@@ -143,6 +144,7 @@ class ProjectManualTaskService:
             template_result = promotion.add(
                 actor, project, title=task.title, description=None, phase=task.phase, category=task.category,
                 start_day=task.planned_start_day, end_day=task.planned_end_day, evidence_required=False, reason=payload.reason,
+                subtasks=payload.subtasks,
             )
         return ProjectManualTaskCreateOut(
             project_id=project.id,

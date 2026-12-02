@@ -4,8 +4,9 @@ import { projectsApi } from "../../../api/projectsApi";
 import { Button, Field, Input, Modal, Pill, Select, Textarea } from "../../../components/ui";
 import { TaskScopeChoice, templateOutcome } from "./TaskScope";
 import { ReferenceFilePicker, uploadChosenFiles } from "../../../components/ReferenceFilePicker";
+import { cleanSubtasks, SubtaskListEditor } from "../../../components/SubtaskListEditor";
 
-const initialForm = { title: "", phase: "", category: "", planned_start_day: "", planned_end_day: "", reason: "", scope: "project" };
+const initialForm = { title: "", phase: "", category: "", planned_start_day: "", planned_end_day: "", reason: "", scope: "project", subtasks: [] };
 
 function apiMessage(error) {
   return error?.message || "The project-specific task could not be created.";
@@ -53,7 +54,7 @@ export function ProjectManualTaskModal({ projectId, onClose, onCreated, phaseOpt
       const created = await projectsApi.createManualTask(projectId, {
         title: form.title.trim(), phase: form.phase.trim(), category: form.category.trim(),
         planned_start_day: Number(form.planned_start_day), planned_end_day: Number(form.planned_end_day), reason: form.reason.trim(),
-        add_to_template: form.scope === "template",
+        add_to_template: form.scope === "template", subtasks: cleanSubtasks(form.subtasks),
       });
       const failed = await uploadChosenFiles(files, item => projectsApi.addProjectTaskReference(projectId, created.task_id, item));
       onCreated?.(created);
@@ -79,6 +80,7 @@ export function ProjectManualTaskModal({ projectId, onClose, onCreated, phaseOpt
       <Field label="Title" htmlFor="manual-task-title" error={errors.title}><Input id="manual-task-title" value={form.title} onChange={e => update("title", e.target.value)} maxLength={500} disabled={saving}/></Field>
       <div className="grid gap-4 sm:grid-cols-2"><Field label="Phase" htmlFor="manual-task-phase" error={errors.phase}><Select id="manual-task-phase" value={form.phase} onChange={e => update("phase", e.target.value)} disabled={saving || !phaseOptions.length}><option value="">{phaseOptions.length ? "Select phase" : "No project phases available"}</option>{phaseOptions.map(option => <option key={option} value={option}>{option}</option>)}</Select></Field><Field label="Category" htmlFor="manual-task-category" error={errors.category}><Select id="manual-task-category" value={form.category} onChange={e => update("category", e.target.value)} disabled={saving || !form.phase || !categoryOptions.length}><option value="">{!form.phase ? "Select phase first" : categoryOptions.length ? "Select category" : "No categories available"}</option>{categoryOptions.map(option => <option key={option} value={option}>{option}</option>)}</Select></Field></div>
       <div className="grid gap-4 sm:grid-cols-2"><Field label="Start day" htmlFor="manual-task-start" error={errors.planned_start_day}><Input id="manual-task-start" type="number" min="1" value={form.planned_start_day} onChange={e => update("planned_start_day", e.target.value)} disabled={saving}/></Field><Field label="End day" htmlFor="manual-task-end" error={errors.planned_end_day} hint={duration ? `${duration} day${duration === 1 ? "" : "s"}` : undefined}><Input id="manual-task-end" type="number" min="1" value={form.planned_end_day} onChange={e => update("planned_end_day", e.target.value)} disabled={saving}/></Field></div>
+      <SubtaskListEditor value={form.subtasks} onChange={value => setForm(current => ({ ...current, subtasks: value }))} disabled={saving}/>
       <Field label="Reason" htmlFor="manual-task-reason" error={errors.reason}><Textarea id="manual-task-reason" value={form.reason} onChange={e => update("reason", e.target.value)} maxLength={2000} placeholder="Why is this project-specific task required?" disabled={saving}/></Field>
       <div className="grid gap-2"><span className="text-sm font-bold text-slate-700">Reference material</span><ReferenceFilePicker id="manual-task-reference-files" files={files} onChange={setFiles} disabled={saving}/></div>
       <TaskScopeChoice value={form.scope} onChange={value => update("scope", value)} canTemplate={canTemplate} disabled={saving}/>

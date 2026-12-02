@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -39,6 +40,8 @@ from app.execution_models import (
 from app.models import EmployeeProfile, User, UserRole
 from app.project_models import V2AuditEvent
 from app.routes.projects_v2 import get_project
+from app.services.task_editing import TaskEditingService
+from app.services.task_subtasks import TaskSubtaskService, subtask_counts
 from app.schemas.execution_tasks import (
     TaskApprovalIn,
     TaskApprovalOut,
@@ -184,6 +187,7 @@ def list_project_tasks(
     # One `today` for the whole response: rows measured against different
     # days could disagree by one day across a midnight boundary.
     today = datetime.now(timezone.utc).date()
+    subtasks_by_task = subtask_counts(db, project.id)
 
     return [
         TaskListItemOut(
@@ -218,6 +222,8 @@ def list_project_tasks(
             project_unresolved_approvals=unresolved_approvals,
             added_after_start=not task.created_from_baseline,
             predecessor_ids=predecessors_by_task.get(task.id, []),
+            subtasks_done=subtasks_by_task.get(task.id, (0, 0))[0],
+            subtasks_total=subtasks_by_task.get(task.id, (0, 0))[1],
             vendor_name=vendor_by_task.get(task.id),
             created_at=task.created_at,
             updated_at=task.updated_at,
@@ -856,3 +862,100 @@ def download_task_evidence(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+# ---- subtasks ------------------------------------------------------------
+
+class SubtaskAddIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    titles: list[str] = Field(min_length=1, max_length=50)
+
+
+class SubtaskUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = Field(default=None, max_length=300)
+    done: bool | None = None
+
+
+class SubtaskOrderIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[uuid.UUID] = Field(min_length=1)
+
+
+@router.get("/{project_id}/tasks/{task_id}/subtasks")
+def list_task_subtasks(project_id: uuid.UUID, task_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    return TaskSubtaskService(db).list(project_id, task_id, actor)
+
+
+@router.post("/{project_id}/tasks/{task_id}/subtasks", status_code=201)
+def add_task_subtasks(project_id: uuid.UUID, task_id: uuid.UUID, payload: SubtaskAddIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Add one or more subtasks (Admin, or the project's PM / Supervisor)."""
+    return TaskSubtaskService(db).add(project_id, task_id, actor, payload.titles)
+
+
+@router.put("/{project_id}/tasks/{task_id}/subtasks/order")
+def reorder_task_subtasks(project_id: uuid.UUID, task_id: uuid.UUID, payload: SubtaskOrderIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    return TaskSubtaskService(db).reorder(project_id, task_id, actor, payload.ids)
+
+
+@router.patch("/{project_id}/tasks/{task_id}/subtasks/{subtask_id}")
+def update_task_subtask(project_id: uuid.UUID, task_id: uuid.UUID, subtask_id: uuid.UUID, payload: SubtaskUpdateIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Rename (planners) and/or tick off / reopen (anyone on the team)."""
+    service = TaskSubtaskService(db)
+    result = None
+    if payload.title is not None:
+        result = service.rename(project_id, task_id, subtask_id, actor, payload.title)
+    if payload.done is not None:
+        result = service.set_done(project_id, task_id, subtask_id, actor, payload.done)
+    if result is None:
+        raise HTTPException(422, "Send a new title or done.")
+    return result
+
+
+@router.delete("/{project_id}/tasks/{task_id}/subtasks/{subtask_id}")
+def remove_task_subtask(project_id: uuid.UUID, task_id: uuid.UUID, subtask_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    return TaskSubtaskService(db).remove(project_id, task_id, subtask_id, actor)
+
+
+# ---- editing a running project's tasks ---------------------------------
+
+class TaskDetailsUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = Field(default=None, max_length=500)
+    description: str | None = Field(default=None, max_length=5000)
+    phase: str | None = Field(default=None, max_length=200)
+    category: str | None = Field(default=None, max_length=200)
+    evidence_required: bool | None = None
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+class TaskPredecessorIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    predecessor_task_id: uuid.UUID
+    dependency_type: str = Field(default="finish_to_start", pattern="^(finish_to_start|start_to_start)$")
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+@router.patch("/{project_id}/tasks/{task_id}")
+def update_task_details(project_id: uuid.UUID, task_id: uuid.UUID, payload: TaskDetailsUpdateIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Edit a running task's title, instructions, phase, category or proof
+    rule (Admin, or the project's PM / Supervisor). See services/task_editing.py."""
+    changes = payload.model_dump(exclude_unset=True, exclude={"reason"})
+    task = TaskEditingService(db).update_details(project_id, task_id, actor, changes, payload.reason)
+    return {"id": str(task.id), "title": task.title, "description": task.description, "phase": task.phase,
+            "category": task.category, "evidence_required": task.evidence_required}
+
+
+@router.post("/{project_id}/tasks/{task_id}/predecessors", status_code=201)
+def add_task_predecessor(project_id: uuid.UUID, task_id: uuid.UUID, payload: TaskPredecessorIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Make a not-yet-started task wait on another task."""
+    dependency = TaskEditingService(db).add_predecessor(project_id, task_id, actor, payload.predecessor_task_id, payload.dependency_type, payload.reason)
+    return {"id": str(dependency.id), "predecessor_task_id": str(dependency.predecessor_task_id), "successor_task_id": str(dependency.successor_task_id),
+            "dependency_type": dependency.dependency_type}
+
+
+@router.delete("/{project_id}/tasks/{task_id}/predecessors/{predecessor_id}")
+def remove_task_predecessor(project_id: uuid.UUID, task_id: uuid.UUID, predecessor_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Stop a task waiting on another one."""
+    TaskEditingService(db).remove_predecessor(project_id, task_id, actor, predecessor_id, None)
+    return {"removed": True}

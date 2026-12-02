@@ -67,6 +67,10 @@ function setFieldErrors(form, errors) {
 
 export function ProjectFormModal({ project = null, references, templates = [], templatesLoading = false, templatesError = "", onClose, onSubmit, saving, apiError = "" }) {
   const editing = Boolean(project);
+  // Once a project is running its handover can be revised (the PM or an
+  // Admin, with the reason this form already asks for); a draft's handover
+  // still follows from its template.
+  const running = editing && ["active", "on_hold"].includes(project?.status);
   // The rest of the form stays uncontrolled and is read via FormData on
   // submit. These two are tracked because the handover preview has to
   // recompute as either one changes.
@@ -109,9 +113,10 @@ export function ProjectFormModal({ project = null, references, templates = [], t
         site_address: values.site_address.trim(),
         description: values.description?.trim() || null,
         start_date: values.start_date,
-        // Handover is never sent: the server derives it from the template
-        // duration and rejects an explicit value outright.
+        // A draft's handover is never sent: the server derives it from the
+        // template duration. A running project sends it only when revised.
         ...(values.template_version_id ? { template_version_id: values.template_version_id } : {}),
+        ...(running && values.target_handover_date && values.target_handover_date !== project.target_handover_date ? { target_handover_date: values.target_handover_date } : {}),
         reason: values.reason.trim(),
       });
       return;
@@ -167,7 +172,9 @@ export function ProjectFormModal({ project = null, references, templates = [], t
             </Field>
             {/* Derived, never entered - the server computes the same value
                 from the template duration and rejects a supplied one. */}
-            <Field label="Target handover date" htmlFor="project-target-date">
+            {running ? <Field label="Target handover date" htmlFor="project-target-date" hint="The project is running, so the handover can be revised. Say why below.">
+              <Input id="project-target-date" name="target_handover_date" type="date" defaultValue={project.target_handover_date || ""} min={project.start_date || undefined}/>
+            </Field> : <Field label="Target handover date" htmlFor="project-target-date">
               <output
                 id="project-target-date"
                 aria-live="polite"
@@ -180,7 +187,7 @@ export function ProjectFormModal({ project = null, references, templates = [], t
                   ? `Calculated automatically — day ${selectedTemplate.duration_days} of ${selectedTemplate.template_name}, counting the start date as day 1.`
                   : "Calculated automatically from the start date and the template's duration."}
               </small>
-            </Field>
+            </Field>}
           </FormGrid>
         </FormSection>
 
