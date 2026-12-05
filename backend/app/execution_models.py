@@ -14,7 +14,7 @@ artifact. Never conflate the two - see the plan's Key Technical Decisions.
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, SmallInteger, Text, UniqueConstraint, func, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, SmallInteger, Text, UniqueConstraint, event, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -242,6 +242,17 @@ class TaskSubtask(Base):
     created_from_template: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+@event.listens_for(Task.__table__, "after_create")
+def _create_subtasks_with_tasks(_target, connection, **_kw):
+    """Subtasks are read on every task list and checked on every submit and
+    complete, so a database that gets `tasks` from SQLAlchemy (the test
+    suites create only the tables they need) gets `task_subtasks` with it.
+    Real databases get both from the Supabase migrations; this never runs
+    there. It lives here, not in tests/conftest.py, because the suite runs
+    under `python -m unittest`, which never loads conftest."""
+    TaskSubtask.__table__.create(connection, checkfirst=True)
 
 
 class TaskDependency(Base):

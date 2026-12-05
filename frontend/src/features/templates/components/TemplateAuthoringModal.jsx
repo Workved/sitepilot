@@ -1,5 +1,5 @@
 import { Copy, FilePlus2, Info } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { templatesApi } from "../../../api/templatesApi";
 import { Alert, Button, Field, Input, Modal, Textarea } from "../../../components/ui";
 import { TemplateChoiceGroup } from "./TemplateChoiceGroup";
@@ -74,7 +74,6 @@ export function TemplateAuthoringModal({ mode, source, onClose, onSuccess }) {
   const [errors, setErrors] = useState({});
   const [requestError, setRequestError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const submittingRef = useRef(false);
 
   useEffect(() => {
     // A clone keeps the source's duration, so the suggested code uses it too.

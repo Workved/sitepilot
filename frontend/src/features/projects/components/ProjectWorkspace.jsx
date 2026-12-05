@@ -51,10 +51,6 @@ function ScheduleBar({ project, summary }) {
   </div>;
 }
 
-// Supervisors and Internal Employees have no template-authoring role, and
-// the matching backend routes reject them - hiding the panes keeps the tab
-// strip honest rather than offering a guaranteed 403.
-const PLANNING_PANES = ["template-review", "dependencies", "external-gates"];
 
 // Nine sections read as clutter in one flat strip, so they are grouped by
 // what the reader is doing: looking (Overview, Dashboard), planning the

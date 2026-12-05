@@ -1,5 +1,5 @@
 import { Check, Clock3, History, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { projectsApi } from "../../../api/projectsApi";
 import { Button, Field, LoadingSpinner, Modal, Pill, Textarea } from "../../../components/ui";
 

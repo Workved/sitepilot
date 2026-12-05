@@ -1,6 +1,6 @@
 import { ArrowUpDown, CheckCircle2, ClipboardCheck, ClipboardList, Clock3, PlayCircle, Search, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
-import { projectsApi } from "../../../api/projectsApi";
+import {  } from "../../../api/projectsApi";
 import { taskExecutionApi } from "../../../api/taskExecutionApi";
 import { Button, EmptyState, LoadingSpinner, Pill } from "../../../components/ui";
 import { formatDateShort } from "../../../utils/format";
@@ -100,7 +100,7 @@ export function MyAssignedWorkList({ projectId, onOpenTask, onTasksLoaded }) {
 
   return <div className="grid gap-4">
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" role="group" aria-label="My work summary">
-      {TILES.map(([key, label, Icon, tone]) => <article key={key} className="rounded-[20px] border border-line bg-white p-4">
+      {TILES.map(([key, label, Icon]) => <article key={key} className="rounded-[20px] border border-line bg-white p-4">
         <div className="flex items-center gap-2 text-slate-500"><Icon size={16}/><small className="text-xs font-medium">{label}</small></div>
         <strong className="mt-2 block font-serif text-2xl text-slate-950">{counts[key]}</strong>
       </article>)}

@@ -545,7 +545,7 @@ function CoveredTasks({ approval, tasksById }) {
 // behind `mine` - a PM or Supervisor viewing this drawer only ever sees the
 // read-only sections and the "Only an Admin can..." notice at the bottom.
 
-function ReviewPanel({ projectId, approval, mayManage, user, candidates, tasksById, onClose, onAssign, onReassign, onUnassign, onDecide, onChanged }) {
+function ReviewPanel({ projectId, approval, mayManage, user, tasksById, onClose, onAssign, onReassign, onUnassign, onDecide, onChanged }) {
   const [checklist, setChecklist] = useState({ documents: false, evidenceClear: false, matchesRequirement: false, coveredTasksConfirmed: false });
   const [pendingDecision, setPendingDecision] = useState(null); // "approved" | "rejected"
   const [unassignError, setUnassignError] = useState("");

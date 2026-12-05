@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BookOpenCheck, CalendarDays, GitBranch, GripVertical, PencilLine, Plus, RefreshCw, Rocket, Save, ShieldAlert, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BookOpenCheck, GitBranch, GripVertical, PencilLine, Plus, RefreshCw, Rocket, Save, ShieldAlert, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { templatesApi } from "../../../api/templatesApi";
 import { Alert, Button, EmptyState, LoadingSpinner, Modal, Pill } from "../../../components/ui";

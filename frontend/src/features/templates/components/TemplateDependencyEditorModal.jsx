@@ -1,6 +1,6 @@
 import { AlertTriangle, Save } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Button, Field, Input, Modal, Select, Textarea } from "../../../components/ui";
+import { Alert, Button, Field, Modal, Select, Textarea } from "../../../components/ui";
 
 const emptyDependency = {
   predecessor_task_id: "",
