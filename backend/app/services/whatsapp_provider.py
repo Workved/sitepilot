@@ -8,11 +8,12 @@ this, once `whatsapp_access_token`/`whatsapp_phone_number_id` are configured
 - an operator setting real env vars, not a code change. This module only
 sends - callers own retries, persistence, and recipient resolution.
 
-Only template messages are supported (`type: "template"` in the Graph API
-request body), never free-form text: WhatsApp's Cloud API rejects a
-business-initiated free-form text message outside a 24h customer-service
-session (error 131047), so a template is the only message shape that
-reliably sends on a fresh test number. `hello_world` is the one template
+Template messages (`type: "template"` in the Graph API request body) are
+the normal shape. A payload carrying `text` is sent as free-form text
+instead (`type: "text"`) - used only for replies to someone who has just
+messaged us (`TemplateSpec.session_text`): WhatsApp's Cloud API rejects
+business-initiated free-form text outside the 24h customer-service session
+(error 131047), so everything else must be a template. `hello_world` is the one template
 every WhatsApp Business Account has pre-approved from creation - it is what
 `backend/app/scripts/test_whatsapp_send.py` uses to prove connectivity
 before any custom template exists.
@@ -110,6 +111,13 @@ class MetaCloudApiAdapter:
 
     @staticmethod
     def _build_body(recipient_phone: str, template: str, payload: dict) -> dict:
+        if payload.get("text"):
+            return {
+                "messaging_product": "whatsapp",
+                "to": recipient_phone,
+                "type": "text",
+                "text": {"body": payload["text"], "preview_url": False},
+            }
         language_code = payload.get("language_code", "en_US")
         template_body: dict = {"name": template, "language": {"code": language_code}}
         components = payload.get("components")
@@ -165,6 +173,12 @@ class DoubleTickAdapter:
                 ok=False,
                 failure_code="missing_phone",
                 failure_reason="Recipient has no phone number on file.",
+            )
+        if payload.get("text"):
+            return ProviderSendResult(
+                ok=False,
+                failure_code="text_unsupported",
+                failure_reason="Free-form text replies are only supported on the Meta Cloud API provider.",
             )
         if not template or is_placeholder_template(template):
             logger.warning(

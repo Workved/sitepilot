@@ -47,9 +47,25 @@ class TemplateSpec:
     meta_template_name: str
     language: str
     variable_order: tuple[str, ...]
-    # Field rendered into the template's first URL button (the dynamic
-    # suffix after the URL fixed in Meta), or None for no button.
+    # Field rendered into the template's URL button (the dynamic suffix
+    # after the URL fixed in Meta), or None for no button. The URL button
+    # comes after any quick-reply buttons.
     url_button_field: str | None = None
+    # One payload per quick-reply button, in button order, formatted with
+    # the message's fields (e.g. "ACCEPT {assignment_ref}"). Meta sends the
+    # payload back when the button is tapped and the webhook reads it as if
+    # it had been typed, so a tap runs the same command as a typed reply.
+    quick_reply_payloads: tuple[str, ...] = ()
+    # A free-form text reply instead of a template, formatted with the
+    # message's fields. Only for replies to someone who has just messaged
+    # us: WhatsApp allows free-form text (no Meta approval, no charge) only
+    # within 24 hours of the person's last message. `meta_template_name`
+    # then only labels the delivery row.
+    session_text: str | None = None
+    # Field rendered into the template's text header (`{{1}}`), or None for
+    # a template without a header variable. The v2 templates' header is
+    # "Project: {{1}}", filled with the project name.
+    header_field: str | None = None
 
     @property
     def is_placeholder(self) -> bool:
@@ -111,6 +127,12 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
     ),
     "task.vendor_assigned": TemplateSpec(
         "task_vendor_assigned", "en", ("task_label", "project_name", "assignment_ref"),
+    ),
+    "task.vendor_responded": TemplateSpec(
+        # A vendor answered a job on WhatsApp (ACCEPT / DECLINE / CLARIFY),
+        # told to the project's PM and Supervisor. Template not created in
+        # Meta yet (`assignment_response` in the template redesign).
+        "TBD_assignment_response", "en", ("response_label", "task_label", "vendor_label", "note"),
     ),
     "task.vendor_unassigned": TemplateSpec(
         "TBD_task_vendor_unassigned", "en", ("task_id", "vendor_id", "reason"),
@@ -338,6 +360,47 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
         "TBD_gate_confirmation_decided", "en",
         ("actor_user_id", "gate_name", "project_name", "decision"),
     ),
+    # ---- replies to a vendor's WhatsApp answer to a job -------------------
+    # Free-form session text (see `TemplateSpec.session_text`): the vendor
+    # has just messaged us, so no template is needed. Sent back to the
+    # vendor contact who replied (`InboundMessageService._handle_vendor_contact`).
+    **{
+        f"vendor_reply.{kind}": TemplateSpec(f"session_vendor_reply_{kind}", "en", (), session_text=text)
+        for kind, text in {
+            "accepted": (
+                "Thank you. You have accepted the job {task_label} on project {project_name}. "
+                "The site team has been told."
+            ),
+            "declined": (
+                "You have declined the job {task_label} on project {project_name}. "
+                "The site team has been told and will contact you if needed."
+            ),
+            "question_sent": (
+                "Your question about the job {task_label} on project {project_name} has been sent "
+                "to the site team. They will get back to you."
+            ),
+            "already_answered": (
+                "You have already answered for the job {task_label} on project {project_name}. "
+                "Please call the site team if you need to change your answer."
+            ),
+            "no_longer_assigned": (
+                "The job {task_label} on project {project_name} is no longer assigned to you, "
+                "so your answer was not recorded."
+            ),
+            "code_not_found": (
+                "Sorry, the job code {ref} does not match any open job for your company. "
+                "Please check the code in the job message and try again."
+            ),
+            "not_recorded": (
+                "Sorry, we could not record your answer right now. Please call the site team."
+            ),
+            "not_understood": (
+                "Sorry, we could not understand this message. To answer a job, tap Accept or Decline "
+                "on the job message, or reply ACCEPT or DECLINE followed by the job code, "
+                "for example: ACCEPT 1A2B3C4D"
+            ),
+        }.items()
+    },
     # ---- report events ---------------------------------------------------
     "report.weekly_summary_generated": TemplateSpec(
         # Plan Phase 8: emitted by `weekly_summary_scheduler.py` after
@@ -355,6 +418,189 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
         "project_broadcast_announcement", "en", ("project_name", "title", "message_body"),
     ),
 }
+
+
+# ---- v2 templates (tools/siteops_templates_v2.py) --------------------------
+# Used instead of TEMPLATE_REGISTRY when `settings.whatsapp_templates_v2` is
+# on. Every v2 template has the "Project: {{1}}" header, and the staff ones an
+# "Open in SiteOps" button whose `{{1}}` is the project code. The exact Meta
+# text and button order live in `tools/siteops_templates_v2.py`, and
+# `tests/test_whatsapp_templates_v2.py` keeps the two in step.
+
+
+def _v2(name: str, *fields: str, link: bool = True, quick_replies: tuple[str, ...] = ()) -> TemplateSpec:
+    return TemplateSpec(
+        name, "en", fields, header_field="project_name",
+        url_button_field="project_code" if link else None, quick_reply_payloads=quick_replies,
+    )
+
+
+def _v2_text(name: str, text: str) -> TemplateSpec:
+    return TemplateSpec(name, "en", (), session_text=text)
+
+
+_TASK_ESCALATION = _v2("task_escalation", "task_label", "escalation_issue", "assignee_names")
+_REVIEW_RESULT = _v2("task_review_result", "review_result_label", "task_label", "reviewer_label", "remarks")
+_APPROVAL_ASSIGNED = _v2(
+    "approval_assigned", "gate_name", "approval_due_label", "assigned_by_name",
+    quick_replies=("GATEACCEPT {approval_ref}", "GATEDECLINE {approval_ref}"),
+)
+_APPROVAL_HANDED_OVER = _v2("approval_handed_over", "gate_name", "approval_assignee_name", link=False)
+_APPROVAL_UPDATE = _v2("approval_update", "approval_outcome", "gate_name", "approval_actor_name", "approval_note")
+_APPROVAL_REMINDER = _v2(
+    "approval_reminder", "approval_reminder_stage", "gate_name", "approval_due_label", "approval_assignee_name",
+)
+_PROJECT_ADDED = _v2("project_added", "recipient_role_label", "site_address", "pm_contact")
+_VENDOR_ADDED = _v2("vendor_added_to_project", "recipient_vendor_name", "site_address", "pm_contact", link=False)
+_ROLE_CHANGE = _v2("role_change_update", "role_change_outcome", "role_label", "role_change_person", "role_change_reason")
+
+V2_TEMPLATES: dict[str, TemplateSpec] = {
+    # ---- tasks ---------------------------------------------------------
+    "task.status_changed": _v2(
+        "task_status_changed", "task_label", "before_status_label", "target_status_label", "actor_name", "reason",
+    ),
+    "task.verification_recorded": _REVIEW_RESULT,
+    "task.approval_recorded": _REVIEW_RESULT,
+    "task.blocker_created": _v2("task_blocker_raised", "task_label", "type_label", "description", "reporter_name"),
+    "task.blocker_resolved": _v2("task_blocker_cleared", "task_label", "blocker_type_label", "resolver_name"),
+    "task.delay_recorded": _v2(
+        "task_delay_added", "task_label", "impact_days", "responsibility_type_label", "delay_reason",
+    ),
+    "task.support_assigned": _v2("task_support_added", "task_label", "employee_name", "responsibility_label"),
+    "task.support_ended": _v2(
+        "task_support_changed", "task_label", "previous_employee_name", "replacement_employee_name", "reason_code_label",
+    ),
+    "task.evidence_submitted": _v2("task_work_submitted", "task_label", "submitter_name", "update_type_label"),
+    "task.vendor_responded": _v2("assignment_response", "response_label", "task_label", "vendor_label", "note"),
+    "task.added": _v2(
+        "task_added", "task_label", "planned_start_date_label", "planned_end_date_label", "added_by_name", "reason",
+    ),
+    "task.rescheduled": _v2("task_dates_changed", "task_label", "old_dates_label", "new_dates_label", "reason"),
+    "task.prestart_warning": _v2("task_starts_tomorrow", "task_label", "task_start_label"),
+    "task.start_check": _v2("task_starts_today", "task_label", "assignee_names"),
+    "task.eod_check": _v2("task_daily_update", "task_label", "task_status_label"),
+    "task.eod_followup_required": _v2("task_no_update", "task_label", "last_update_label", "update_sla_hours"),
+    "task.sla_overdue": _v2("task_overdue", "task_label", "task_end_label", "task_status_label"),
+    "task.sla_escalated": _TASK_ESCALATION,
+    "task.escalated_to_admin": _TASK_ESCALATION,
+    # Vendor-only events: staff get nothing (see V2_AUDIENCE_TEMPLATES).
+    "task.vendor_assigned": _v2(
+        "task_assigned_vendor", "task_label", "task_start_label", "task_end_label", "site_contact",
+        link=False, quick_replies=("ACCEPT {assignment_ref}", "DECLINE {assignment_ref}"),
+    ),
+    "task.vendor_unassigned": _v2("task_vendor_removed", "task_label", "reason", link=False),
+    # ---- external approvals -------------------------------------------
+    "project_external_approval.assigned": _APPROVAL_ASSIGNED,
+    "project_external_approval.reassigned": _APPROVAL_ASSIGNED,
+    "project_external_approval.unassigned": _APPROVAL_HANDED_OVER,
+    "project_external_approval.submitted": _APPROVAL_UPDATE,
+    "project_external_approval.decided": _APPROVAL_UPDATE,
+    "project_external_approval.due_reminder": _APPROVAL_REMINDER,
+    "project_external_approval.followup_required": _APPROVAL_REMINDER,
+    "project_external_approval.escalated_to_admin": _APPROVAL_REMINDER,
+    # ---- project and people --------------------------------------------
+    "project.activated": _PROJECT_ADDED,
+    "project.member_added": _PROJECT_ADDED,
+    "project.vendor_mapped": _VENDOR_ADDED,
+    "project.vendor_removed": _v2("project_vendor_removed", "vendor_company", "reason", link=False),
+    "project.role_change_requested": _ROLE_CHANGE,
+    "project.role_change_approved": _ROLE_CHANGE,
+    "project.role_change_rejected": _ROLE_CHANGE,
+    "report.weekly_summary_generated": _v2(
+        "weekly_project_summary", "week_label", "tasks_done", "tasks_in_progress", "tasks_overdue", "open_blockers",
+    ),
+    "broadcast.message_dispatched": _v2("project_broadcast", "title", "message_body", "sender_name", link=False),
+    # ---- replies to an employee's own WhatsApp gate command (session text)
+    "gate_confirmation.accepted": _v2_text(
+        "session_gate_accepted",
+        "You have accepted the approval {gate_name} on project {project_name}. Thank you.",
+    ),
+    "gate_confirmation.declined": _v2_text(
+        "session_gate_declined",
+        "You have declined the approval {gate_name} on project {project_name}. The admin has been told.",
+    ),
+    "gate_confirmation.status_recorded": _v2_text(
+        "session_gate_status_recorded",
+        "Status recorded for the approval {gate_name} on project {project_name}: {health_label}.",
+    ),
+    "gate_confirmation.session_opened": _v2_text(
+        "session_gate_upload_opened",
+        "Upload opened for the approval {gate_name} on project {project_name}. Send the photos or documents now, "
+        "then reply GATECLOSE to submit them, or GATECANCEL to stop without submitting.",
+    ),
+    "gate_confirmation.session_closed": _v2_text(
+        "session_gate_upload_submitted",
+        "Your documents for the approval {gate_name} on project {project_name} have been submitted for review.",
+    ),
+    "gate_confirmation.session_cancelled": _v2_text(
+        "session_gate_upload_cancelled",
+        "The upload for the approval {gate_name} on project {project_name} was cancelled. Nothing was submitted.",
+    ),
+    "gate_confirmation.decided": _v2_text(
+        "session_gate_decided",
+        "Your decision ({decision_label}) on the approval {gate_name} for project {project_name} has been recorded.",
+    ),
+}
+
+# Per-recipient overrides: event type -> {audience: spec, or None to send that
+# audience nothing}. Audiences (`MessageDispatchService._audience`):
+# "vendor" (a vendor contact), "assignee" / "previous_assignee" (an
+# external approval's current / previous assignee), "self" (the employee
+# the event is about), "staff" (everyone else).
+V2_AUDIENCE_TEMPLATES: dict[str, dict[str, TemplateSpec | None]] = {
+    "task.vendor_assigned": {"staff": None},
+    "task.vendor_unassigned": {"staff": None},
+    "task.rescheduled": {"vendor": _v2(
+        "vendor_task_dates_changed", "task_label", "old_dates_label", "new_dates_label", "reason", "site_contact",
+        link=False,
+    )},
+    "task.prestart_warning": {"vendor": _v2(
+        "vendor_task_starts_tomorrow", "task_label", "task_start_label", "site_address", "site_contact", link=False,
+    )},
+    "project.activated": {"vendor": _VENDOR_ADDED},
+    "project.member_added": {"staff": None},
+    "project.vendor_mapped": {"staff": None},
+    # Admin is copied on every approval event; these are only for the people
+    # they are about.
+    "project_external_approval.assigned": {"staff": None, "previous_assignee": None},
+    "project_external_approval.reassigned": {"staff": None, "previous_assignee": _APPROVAL_HANDED_OVER},
+    "project_external_approval.unassigned": {"staff": None, "assignee": None},
+    "project_external_approval.submitted": {"assignee": None},
+    "project_external_approval.due_reminder": {"staff": None},
+    "project_external_approval.followup_required": {"staff": None},
+}
+
+# Events that send nothing on WhatsApp in v2: merged into another reminder
+# (readiness check -> pre-start warning), dropped as too frequent (midday
+# check), or kept in-app only.
+V2_SILENT_EVENTS = frozenset({
+    "task.readiness_check",
+    "task.midday_check",
+    "task.readiness_declared",
+    "task.completion_followup_required",
+    "project_external_approval.status_checked",
+    "project_external_approval.accepted",
+    "project_external_approval.declined",
+    "user.offboarded",
+})
+
+
+def resolve_for(event_type: str, audience: str = "staff") -> TemplateSpec | None:
+    """The template one recipient gets for `event_type`, or None for "send
+    them nothing". Without `settings.whatsapp_templates_v2` this is the v1
+    registry, the same for everyone. With it, the v2 template (or its
+    per-audience override); event types v2 doesn't cover (welcome
+    messages, snags, targets, vendor replies) keep their v1 entry."""
+    from app.config import settings
+
+    if not settings.whatsapp_templates_v2:
+        return resolve(event_type)
+    if event_type in V2_SILENT_EVENTS:
+        return None
+    overrides = V2_AUDIENCE_TEMPLATES.get(event_type, {})
+    if audience in overrides:
+        return overrides[audience]
+    return V2_TEMPLATES.get(event_type) or resolve(event_type)
 
 
 def resolve(event_type: str) -> TemplateSpec:
@@ -385,22 +631,57 @@ def render_components(spec: TemplateSpec, payload: dict) -> list[dict]:
     may not contain new lines, tabs or more than four spaces in a row
     (error 132018), so those are collapsed to single spaces."""
     components: list[dict] = []
+    if spec.header_field:
+        components.append({
+            "type": "header",
+            "parameters": [{"type": "text", "text": _header_text(payload.get(spec.header_field))}],
+        })
     if spec.variable_order:
         components.append({
             "type": "body",
             "parameters": [{"type": "text", "text": _parameter_text(payload.get(key))} for key in spec.variable_order],
         })
+    for index, payload_format in enumerate(spec.quick_reply_payloads):
+        components.append({
+            "type": "button",
+            "sub_type": "quick_reply",
+            "index": str(index),
+            "parameters": [{"type": "payload", "payload": _format_fields(payload_format, payload)}],
+        })
     if spec.url_button_field:
         components.append({
             "type": "button",
             "sub_type": "url",
-            "index": "0",
+            "index": str(len(spec.quick_reply_payloads)),
             "parameters": [{"type": "text", "text": _parameter_text(payload.get(spec.url_button_field))}],
         })
     return components
 
 
+def render_session_text(spec: TemplateSpec, payload: dict) -> str:
+    """The free-form text of a `session_text` spec, filled from `payload`.
+    A missing field shows as `EMPTY_PARAMETER_TEXT`, never raises."""
+    return _format_fields(spec.session_text or "", payload)
+
+
+class _FieldsOrDash(dict):
+    def __missing__(self, key: str) -> str:
+        return EMPTY_PARAMETER_TEXT
+
+
+def _format_fields(text: str, payload: dict) -> str:
+    return text.format_map(_FieldsOrDash({key: _parameter_text(value) for key, value in payload.items()}))
+
+
 EMPTY_PARAMETER_TEXT = "-"
+# A text header is at most 60 characters including its fixed text
+# ("Project: " in the v2 templates), so the value is cut to fit.
+HEADER_VALUE_MAX = 60 - len("Project: ")
+
+
+def _header_text(value: object) -> str:
+    text = _parameter_text(value)
+    return text if len(text) <= HEADER_VALUE_MAX else text[: HEADER_VALUE_MAX - 1].rstrip() + "…"
 
 
 def _parameter_text(value: object) -> str:

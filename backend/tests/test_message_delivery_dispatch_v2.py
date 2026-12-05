@@ -519,6 +519,36 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
     def test_render_components_template_without_placeholders_sends_no_components(self):
         self.assertEqual(render_components(TemplateSpec("sample_template", "en", ()), {"x": 1}), [])
 
+    def test_render_components_quick_reply_buttons_carry_their_command_and_come_before_the_url_button(self):
+        spec = TemplateSpec(
+            "sample_template", "en", ("task_label",),
+            url_button_field="link", quick_reply_payloads=("ACCEPT {assignment_ref}", "DECLINE {assignment_ref}"),
+        )
+        components = render_components(spec, {"task_label": "T001", "assignment_ref": "1a2b3c4d", "link": "t/1"})
+
+        self.assertEqual(components[1:], [
+            {"type": "button", "sub_type": "quick_reply", "index": "0",
+             "parameters": [{"type": "payload", "payload": "ACCEPT 1a2b3c4d"}]},
+            {"type": "button", "sub_type": "quick_reply", "index": "1",
+             "parameters": [{"type": "payload", "payload": "DECLINE 1a2b3c4d"}]},
+            {"type": "button", "sub_type": "url", "index": "2", "parameters": [{"type": "text", "text": "t/1"}]},
+        ])
+
+    def test_render_session_text_fills_fields_and_shows_missing_ones_as_dash(self):
+        from app.services.message_templates import render_session_text
+
+        spec = TemplateSpec("session_x", "en", (), session_text="Job {task_label} on {project_name}.")
+        self.assertEqual(render_session_text(spec, {"task_label": "T001 - Wiring"}), "Job T001 - Wiring on -.")
+
+    def test_meta_adapter_sends_session_text_as_a_text_message(self):
+        from app.services.whatsapp_provider import MetaCloudApiAdapter
+
+        body = MetaCloudApiAdapter._build_body("+919000000010", "session_vendor_reply_accepted", {"text": "Thank you."})
+        self.assertEqual(body, {
+            "messaging_product": "whatsapp", "to": "+919000000010", "type": "text",
+            "text": {"body": "Thank you.", "preview_url": False},
+        })
+
     # ---- WhatsApp gate workflow plan (U14): new event-type registry entries
 
     NEW_EVENT_TYPE_PAYLOADS = {
@@ -1762,8 +1792,8 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
         self.assertEqual(len(inventory), len(TEMPLATE_REGISTRY))
         tbd_entries = [item for item in inventory if item["status"] == "placeholder_tbd"]
         configured_entries = [item for item in inventory if item["status"] == "configured"]
-        self.assertEqual(len(tbd_entries), 15)
-        self.assertEqual(len(configured_entries), len(TEMPLATE_REGISTRY) - 15)
+        self.assertEqual(len(tbd_entries), 16)
+        self.assertEqual(len(configured_entries), len(TEMPLATE_REGISTRY) - 16)
         for item in tbd_entries:
             self.assertTrue(item["meta_template_name"].startswith("TBD_"))
 

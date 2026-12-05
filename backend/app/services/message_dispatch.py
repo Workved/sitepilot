@@ -115,9 +115,11 @@ from app.execution_models import (
 from app.models import EmployeeProfile, User, UserRole
 from app.project_models import V2ProjectMembership
 from app.services.account_setup import mint_token
-from app.services.message_templates import TemplateSpec, render_components, resolve
+from app.config import settings
+from app.services.message_templates import TemplateSpec, render_components, render_session_text, resolve_for
 from app.services.task_approval import TaskApprovalService
 from app.services.task_lifecycle import latest_submitter_user_id
+from app.services.whatsapp_message_fields import message_fields
 from app.services.whatsapp_template_fields import template_fields
 from app.vendor_models import ProjectVendor, TaskVendorAssignment, V2Vendor, V2VendorContact
 
@@ -156,6 +158,8 @@ _PERMANENT_FAILURE_CODES = (
     # Deliveries left over from the removed Telegram channel - see
     # supabase/migrations/202611230001_v2_remove_telegram.sql.
     "channel_removed",
+    "text_unsupported",  # free-form reply on a provider that can't send text
+    "131047",  # free-form reply after the 24h customer-service window closed
 )
 
 # Any other failure (network errors, Meta 5xx, rate limits) is retried on
@@ -775,6 +779,33 @@ class MessageDispatchService:
             return []
         return [Recipient(employee_id=employee.id, vendor_contact_id=None, phone=user.phone or "")]
 
+    def _employee_id_for_user(self, user_id_raw: object) -> uuid.UUID | None:
+        if not user_id_raw:
+            return None
+        try:
+            user_id = uuid.UUID(str(user_id_raw))
+        except (ValueError, TypeError):
+            return None
+        return self.db.scalar(select(EmployeeProfile.id).where(EmployeeProfile.user_id == user_id))
+
+    def _audience(self, event: OutboxEvent, recipient: Recipient) -> str:
+        """Which version of an event's message this recipient gets (see
+        `message_templates.V2_AUDIENCE_TEMPLATES`): "vendor", an external
+        approval's "assignee" / "previous_assignee", "self" for the employee
+        a project.member_added is about, otherwise "staff"."""
+        if recipient.vendor_contact_id is not None:
+            return "vendor"
+        payload = event.payload or {}
+        if event.aggregate_type == "project_external_approval":
+            approval = self.db.get(ProjectExternalApproval, event.aggregate_id)
+            if approval is not None and recipient.employee_id == self._employee_id_for_user(approval.assigned_to_user_id):
+                return "assignee"
+            if recipient.employee_id == self._employee_id_for_user(payload.get("previous_assignee_id")):
+                return "previous_assignee"
+        if event.event_type == "project.member_added" and str(recipient.employee_id) == str(payload.get("employee_id")):
+            return "self"
+        return "staff"
+
     def _resolve_recipients(self, event: OutboxEvent) -> list[Recipient]:
         recipients: list[Recipient] = []
         if event.aggregate_type == "task":
@@ -808,7 +839,14 @@ class MessageDispatchService:
                 recipients.extend(self._resolve_internal_employee_recipient(task))
             if event.event_type in _EXECUTION_OUTCOME_EVENTS:
                 recipients.extend(self._resolve_execution_participants(task))
+            v2_rescheduled = settings.whatsapp_templates_v2 and event.event_type == "task.rescheduled"
+            if v2_rescheduled:
+                # New dates matter to whoever does the work: the assigned
+                # employees, and the vendor (vendor_task_dates_changed).
+                recipients.extend(self._resolve_internal_employee_recipient(task))
             recipients = self._only_active_project_members(task.project_id, recipients)
+            if v2_rescheduled:
+                recipients.extend(self._resolve_vendor_recipient_for_task(task))
             if event.event_type == "task.added":
                 # Whoever added the task already knows about it.
                 adder = self._resolve_user_id_recipient((event.payload or {}).get("added_by"))
@@ -883,6 +921,13 @@ class MessageDispatchService:
             # `.accepted`/`.declined` events - those are unaffected by this
             # branch and keep notifying Admin exactly as today.
             recipients.extend(self._resolve_command_actor_recipient(event))
+        elif event.aggregate_type == "vendor_reply":
+            # `vendor_reply.*`: the answer to a vendor contact's own WhatsApp
+            # message, back to that contact only (blacklisted or not - they
+            # messaged us and should know what happened).
+            contact = self.db.get(V2VendorContact, event.aggregate_id)
+            if contact is not None:
+                recipients.append(self._contact_recipient(contact))
         elif event.aggregate_type == "vendor_contact":
             # `vendor_contact.created` (welcome): the contact just added, and
             # nobody else. A blacklisted vendor's contacts are not welcomed.
@@ -892,11 +937,18 @@ class MessageDispatchService:
                 recipients.append(self._contact_recipient(contact))
         return recipients
 
-    def _send_time_fields(self, event: OutboxEvent, spec: TemplateSpec) -> dict:
+    def _send_time_fields(self, event: OutboxEvent, spec: TemplateSpec, recipient: Recipient | None = None) -> dict:
         """Template fields that must not be stored and so are made per send
         attempt: the welcome message's one-time set-password token. Each
         attempt mints a new token, which revokes the previous unused one."""
-        fields = template_fields(self.db, event.payload or {})
+        if settings.whatsapp_templates_v2:
+            fields = message_fields(
+                self.db, event.event_type, event.payload or {},
+                recipient_employee_id=recipient.employee_id if recipient else None,
+                recipient_vendor_contact_id=recipient.vendor_contact_id if recipient else None,
+            )
+        else:
+            fields = template_fields(self.db, event.payload or {})
         if spec.url_button_field == "setup_token":
             fields["setup_token"] = mint_token(self.db, uuid.UUID((event.payload or {})["user_id"]))
         return fields
@@ -995,8 +1047,12 @@ class MessageDispatchService:
         # mutating `event.payload` itself - the outbox row's payload is the
         # durable record of what happened; `components` is dispatch-time
         # rendering derived from it, not part of that record.
-        components = render_components(spec, self._send_time_fields(event, spec))
-        send_payload = {**(event.payload or {}), "components": components, "language_code": spec.language}
+        fields = self._send_time_fields(event, spec, recipient)
+        if spec.session_text:
+            send_payload = {"text": render_session_text(spec, fields)}
+        else:
+            components = render_components(spec, fields)
+            send_payload = {**(event.payload or {}), "components": components, "language_code": spec.language}
 
         delivery.provider = getattr(self.adapter, "provider_name", "sandbox")
         result = self.adapter.send(recipient_phone=recipient.phone, template=template, payload=send_payload)
@@ -1106,8 +1162,10 @@ class MessageDispatchService:
         processed in this call."""
         events = self._select_events(limit)
         for event in events:
-            spec = resolve(event.event_type)
             for recipient in self._resolve_recipients(event):
+                spec = resolve_for(event.event_type, self._audience(event, recipient))
+                if spec is None:
+                    continue  # this audience gets nothing for this event
                 self._dispatch_to_recipient(event, recipient, spec)
             event.status = "dispatched"
             self.db.add(event)

@@ -142,12 +142,15 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.execution_models import FileObject, GateEvidenceSession, InboundMessage, ProjectExternalApproval, Task
+from app.execution_models import (
+    FileObject, GateEvidenceSession, InboundMessage, OutboxEvent, ProjectExternalApproval, Task,
+)
 from app.models import EmployeeProfile, User, UserRole
 from app.project_models import V2Project, V2ProjectExternalGate, V2ProjectMembership
 from app.services import evidence_storage
@@ -158,9 +161,9 @@ from app.services.project_gate_evidence_session import GateEvidenceSessionServic
 from app.services.project_gate_status_check import ProjectGateStatusCheckService
 from app.services.project_gate_submission import ALLOWED_EVIDENCE_MIME_TYPES, MAX_EVIDENCE_SIZE_BYTES
 from app.services.task_lifecycle import TaskLifecycleService
-from app.services.vendor_acknowledgement import VendorAcknowledgementService
+from app.services.vendor_acknowledgement import RESOLVED_ASSIGNMENT_STATUSES, VendorAcknowledgementService
 from app.services.whatsapp_media import download_inbound_media
-from app.vendor_models import TaskVendorAssignment, V2VendorContact
+from app.vendor_models import TaskVendorAssignment, V2Vendor, V2VendorContact
 
 VENDOR_COMMANDS = {"ACCEPT", "DECLINE", "CLARIFY"}
 EMPLOYEE_COMMAND = "STATUS"
@@ -197,6 +200,20 @@ EMPLOYEE_COMMANDS = {
     EMPLOYEE_COMMAND, *GATE_COMMANDS, GATE_STATUS_COMMAND,
     GATE_SESSION_OPEN_COMMAND, GATE_SESSION_CLOSE_COMMAND, GATE_SESSION_CANCEL_COMMAND, GATE_DECIDE_COMMAND,
 }
+
+# What the PM and Supervisor see, and which reply the vendor gets, for each
+# recorded answer.
+_RESPONSE_LABELS = {
+    "accepted": "Job accepted",
+    "declined": "Job declined",
+    "clarification_requested": "Question about the job",
+}
+_REPLY_BY_RESPONSE = {
+    "accepted": "accepted",
+    "declined": "declined",
+    "clarification_requested": "question_sent",
+}
+NOT_UNDERSTOOD_QUIET_PERIOD = timedelta(minutes=30)
 
 # Rejection reasons for evidence sent into a session, named so a channel can
 # turn each into its own reply without parsing text.
@@ -934,42 +951,43 @@ class InboundMessageService:
     def _handle_vendor_contact(
         self, provider_message_id: str, sender_phone: str, message_text: str, vendor_contact: V2VendorContact,
     ) -> InboundMessage:
+        """A vendor contact's answer to a job. Every outcome is answered back
+        on WhatsApp (`vendor_reply.*`) so the vendor knows whether it worked,
+        and a recorded answer is told to the project's PM and Supervisor
+        (`task.vendor_responded`)."""
         parts = message_text.split()
         keyword = parts[0].upper() if parts else ""
 
+        def done(status: str, reason: str | None, reply: str, reply_payload: dict | None = None) -> InboundMessage:
+            self._emit_vendor_reply(provider_message_id, vendor_contact, reply, reply_payload or {})
+            return self._save(
+                provider_message_id, sender_phone, message_text, "vendor_contact", vendor_contact.id, status, reason,
+            )
+
         if keyword in EMPLOYEE_COMMANDS:
-            return self._save(
-                provider_message_id, sender_phone, message_text, "vendor_contact", vendor_contact.id,
-                "rejected", "This command is not available for your identity type.",
-            )
+            return done("rejected", "This command is not available for your identity type.", "not_understood")
         if keyword not in VENDOR_COMMANDS or len(parts) < 2:
-            return self._save(
-                provider_message_id, sender_phone, message_text, "vendor_contact", vendor_contact.id,
-                "rejected", "Unrecognized command.",
-            )
+            return done("rejected", "Unrecognized command.", "not_understood")
 
         ref = parts[1]
         note = " ".join(parts[2:]) if keyword == "CLARIFY" and len(parts) > 2 else None
 
         assignment = self._resolve_assignment_by_ref(ref)
         if assignment is None:
-            return self._save(
-                provider_message_id, sender_phone, message_text, "vendor_contact", vendor_contact.id,
-                "rejected", "No unique assignment matched this reference.",
-            )
+            return done("rejected", "No unique assignment matched this reference.", "code_not_found", {"ref": ref})
         if assignment.vendor_id != vendor_contact.vendor_id:
-            return self._save(
-                provider_message_id, sender_phone, message_text, "vendor_contact", vendor_contact.id,
-                "rejected", "This assignment does not belong to your vendor.",
-            )
+            # Same answer as an unknown code: never confirm that another
+            # vendor's job exists.
+            return done("rejected", "This assignment does not belong to your vendor.", "code_not_found", {"ref": ref})
 
+        job_payload = {"task_id": str(assignment.task_id), "project_id": str(assignment.project_id)}
         pm_actor = self._active_pm_user(assignment.project_id)
         if pm_actor is None:
-            return self._save(
-                provider_message_id, sender_phone, message_text, "vendor_contact", vendor_contact.id,
-                "rejected", "No active PM on this project to record the acknowledgement.",
+            return done(
+                "rejected", "No active PM on this project to record the acknowledgement.", "not_recorded", job_payload,
             )
 
+        response = _RESPONSE_BY_COMMAND[keyword]
         try:
             # The EXACT SAME service call a PM's portal acknowledgement
             # action would make - see this module's docstring for why
@@ -977,17 +995,61 @@ class InboundMessageService:
             # is the correct `actor` here.
             VendorAcknowledgementService(self.db).record_acknowledgement(
                 assignment.project_id, assignment.task_id, assignment.id,
-                response=_RESPONSE_BY_COMMAND[keyword], actor=pm_actor, channel=self._inbound_channel, note=note,
+                response=response, actor=pm_actor, channel=self._inbound_channel, note=note,
             )
         except HTTPException as exc:
-            return self._save(
-                provider_message_id, sender_phone, message_text, "vendor_contact", vendor_contact.id,
-                "rejected", str(exc.detail),
-            )
+            self.db.rollback()
+            if assignment.ends_at is not None:
+                reply = "no_longer_assigned"
+            elif assignment.status in RESOLVED_ASSIGNMENT_STATUSES:
+                reply = "already_answered"
+            else:
+                reply = "not_recorded"
+            return done("rejected", str(exc.detail), reply, job_payload)
 
-        return self._save(
-            provider_message_id, sender_phone, message_text, "vendor_contact", vendor_contact.id,
-            "processed", None,
+        vendor = self.db.get(V2Vendor, vendor_contact.vendor_id)
+        OutboxService(self.db).emit(
+            event_type="task.vendor_responded",
+            aggregate_type="task",
+            aggregate_id=assignment.task_id,
+            payload={
+                **job_payload,
+                "assignment_id": str(assignment.id),
+                "vendor_id": str(vendor_contact.vendor_id),
+                "vendor_contact_id": str(vendor_contact.id),
+                "response": response,
+                "response_label": _RESPONSE_LABELS[response],
+                "vendor_label": f"{vendor.name if vendor else 'Vendor'} ({vendor_contact.name})",
+                "note": note,
+            },
+            idempotency_key=f"task.vendor_responded:{provider_message_id}",
+        )
+        return done("processed", None, _REPLY_BY_RESPONSE[response], job_payload)
+
+    def _emit_vendor_reply(
+        self, provider_message_id: str, vendor_contact: V2VendorContact, reply: str, payload: dict,
+    ) -> None:
+        """Queues the WhatsApp answer to a vendor contact's message. The
+        "could not understand" help text goes at most once per
+        `NOT_UNDERSTOOD_QUIET_PERIOD`, so a vendor chatting normally ("ok",
+        "on the way") is not answered with the same help text every time."""
+        event_type = f"vendor_reply.{reply}"
+        if reply == "not_understood":
+            recent = self.db.scalar(
+                select(OutboxEvent.id).where(
+                    OutboxEvent.event_type == event_type,
+                    OutboxEvent.aggregate_id == vendor_contact.id,
+                    OutboxEvent.created_at >= datetime.now(timezone.utc) - NOT_UNDERSTOOD_QUIET_PERIOD,
+                ).limit(1)
+            )
+            if recent is not None:
+                return
+        OutboxService(self.db).emit(
+            event_type=event_type,
+            aggregate_type="vendor_reply",
+            aggregate_id=vendor_contact.id,
+            payload=payload,
+            idempotency_key=f"vendor_reply:{provider_message_id}",
         )
 
     def _resolve_assignment_by_ref(self, ref: str) -> TaskVendorAssignment | None:

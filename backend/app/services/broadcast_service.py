@@ -31,7 +31,7 @@ from app.models import EmployeeProfile, User
 from app.project_models import V2Project, V2ProjectMembership
 from app.routes.projects_v2 import add_audit
 from app.services.message_dispatch import WhatsAppProviderAdapter
-from app.services.message_templates import render_components, resolve
+from app.services.message_templates import render_components, resolve_for
 from app.services.outbox_scheduler import _build_adapter
 from app.vendor_models import ProjectVendor, V2Vendor, V2VendorContact
 
@@ -297,11 +297,14 @@ def _dispatch_broadcast_recipients(
     tracking infrastructure."""
     now_ts = datetime.now(timezone.utc)
     project_name = project.name if project else "Unknown project"
-    spec = resolve(BROADCAST_EVENT_TYPE)
+    spec = resolve_for(BROADCAST_EVENT_TYPE)
+    sender = db.get(User, broadcast.created_by) if broadcast.created_by else None
     event_payload = {
         "broadcast_id": str(broadcast.id),
         "project_id": str(broadcast.project_id),
         "project_name": project_name,
+        "project_code": project.code if project else "",
+        "sender_name": sender.name if sender else "SiteOps admin",
         "title": broadcast.title,
         "meeting_date": broadcast.meeting_date.isoformat() if broadcast.meeting_date else "",
         "meeting_time": broadcast.meeting_time or "",

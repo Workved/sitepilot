@@ -47,6 +47,7 @@ from app.routes.whatsapp_webhook_v2 import (
     _extract_errors,
     _extract_media_metadata,
     _extract_statuses,
+    _message_text,
     router as whatsapp_webhook_router,
 )
 from app.vendor_models import V2VendorContact
@@ -62,6 +63,24 @@ EMPLOYEE_PHONE = "+9000000099"
 
 
 # ---- pure parsing helpers: no DB, no HTTP -----------------------------------
+
+
+class MessageTextTests(unittest.TestCase):
+    def test_text_message_is_its_body(self):
+        self.assertEqual(_message_text({"type": "text", "text": {"body": "ACCEPT 1a2b3c4d"}}), "ACCEPT 1a2b3c4d")
+
+    def test_tapped_template_button_is_its_payload(self):
+        message = {"type": "button", "button": {"payload": "ACCEPT 1a2b3c4d", "text": "Accept"}}
+        self.assertEqual(_message_text(message), "ACCEPT 1a2b3c4d")
+
+    def test_tapped_interactive_button_is_its_id(self):
+        message = {"type": "interactive", "interactive": {
+            "type": "button_reply", "button_reply": {"id": "DECLINE 1a2b3c4d", "title": "Decline"},
+        }}
+        self.assertEqual(_message_text(message), "DECLINE 1a2b3c4d")
+
+    def test_media_message_has_no_text(self):
+        self.assertEqual(_message_text({"type": "image", "image": {"id": "m"}}), "")
 
 
 class ExtractMediaMetadataTests(unittest.TestCase):
