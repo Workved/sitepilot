@@ -337,7 +337,7 @@ and the registry together.
 The 5 PM IST urgent digest, the only routine message Admins and Super Admins
 get (`backend/app/services/admin_daily_digest.py`). One per project, and only
 for a project with something urgent. Submitted to Meta through the API on
-2026-12-05 (template id 2329403767847665), pending review.
+2026-12-05 (template id 2329403767847665), approved the same day.
 
 | Setting | Value |
 |---|---|
