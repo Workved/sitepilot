@@ -302,6 +302,36 @@ Meta (which sends them back for review).
 
 ---
 
+## v2 templates (submitted 2026-12-05)
+
+31 redesigned templates replace #1-#8 and fill in every event that had no
+template. They are defined, checked and submitted by
+`tools/siteops_templates_v2.py`, which is the exact Meta text; read it there
+rather than copying it here.
+
+- **Shape:** header `Project: {{1}}` (project name), a bold emoji title,
+  `Label: value` lines, one action sentence, footer `Workved SiteOps`.
+- **Buttons:** staff messages get *Open in SiteOps*, linking to
+  `?tab=execution&project=<code>` (approvals add `&pane=approvals`;
+  project-level messages use `?tab=projects`). Vendors have no portal access,
+  so theirs never have it. Messages that need an answer have *Accept* /
+  *Decline* quick replies that send `ACCEPT <code>` / `GATEACCEPT <code>` back.
+- **Backend:** `message_templates.V2_TEMPLATES` (plus per-recipient versions in
+  `V2_AUDIENCE_TEMPLATES`) and `whatsapp_message_fields.py`.
+  `tests/test_whatsapp_templates_v2.py` fails if the backend and the script
+  disagree.
+- **Replies to someone's own message** (vendor ACCEPT/DECLINE, employee gate
+  commands) are free-form text, not templates: WhatsApp allows that within 24
+  hours of their message, with no approval and no charge.
+
+**Turning v2 on:** check every template is approved
+(`python3 tools/siteops_templates_v2.py --waba-id 350871471452682 --status`),
+then set `WHATSAPP_TEMPLATES_V2=true` on Render. Until then the v1 templates
+above are sent. Changing a template in Meta means changing it in the script
+and the registry together.
+
+---
+
 ## Notes
 
 - **Replies (ACCEPT / GATEACCEPT)** only work once Meta's webhook reaches the

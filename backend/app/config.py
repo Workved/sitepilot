@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     # templates, WHATSAPP_TEMPLATES.md #11-#13). Off until Meta approves them -
     # while off, nothing is emitted, so no welcome is sent late in bulk.
     welcome_whatsapp_enabled: bool = False
+    # The v2 WhatsApp templates (project-name header, Open in SiteOps
+    # button, vendor versions; tools/siteops_templates_v2.py). Turn on only
+    # once Meta has approved them - until then the v1 templates are sent.
+    whatsapp_templates_v2: bool = False
     evidence_retention_months: int = 6
     # Once a day: this is housekeeping against a 6-month window, not a
     # time-sensitive path - polling more often than daily costs a query for

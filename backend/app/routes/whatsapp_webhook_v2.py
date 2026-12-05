@@ -337,6 +337,24 @@ def _extract_media_metadata(message: dict) -> dict | None:
     return metadata
 
 
+def _message_text(message: dict) -> str:
+    """The command text of an inbound message. A tapped quick-reply button
+    (`button` on a template's button, `interactive.button_reply` on an
+    interactive message) is read as its payload, which the button was sent
+    with (e.g. "ACCEPT 1a2b3c4d"), so a tap runs the same command as typing
+    it. Any other non-text message has no command text."""
+    message_type = message.get("type")
+    if message_type == "text":
+        return (message.get("text") or {}).get("body") or ""
+    if message_type == "button":
+        button = message.get("button") or {}
+        return button.get("payload") or button.get("text") or ""
+    if message_type == "interactive":
+        reply = (message.get("interactive") or {}).get("button_reply") or {}
+        return reply.get("id") or reply.get("title") or ""
+    return ""
+
+
 @router.get("/inbound")
 async def verify_whatsapp_webhook(request: Request):
     params = request.query_params
@@ -384,9 +402,7 @@ async def receive_inbound_whatsapp_message(request: Request, db: Session = Depen
         if not provider_message_id or not sender_phone:
             continue  # Malformed individual message - skip it, not the whole batch.
 
-        message_text = ""
-        if message.get("type") == "text":
-            message_text = (message.get("text") or {}).get("body") or ""
+        message_text = _message_text(message)
 
         # U10: image/document metadata extracted above is threaded straight
         # into InboundMessageService.process() - it decides whether/how to

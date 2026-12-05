@@ -28,6 +28,7 @@ from app.execution_models import (
     GateEvidenceSession,
     GateEvidenceSessionAttachment,
     InboundMessage,
+    MessageDelivery,
     OutboxEvent,
     ProjectBaseline,
     ProjectExternalApproval,
@@ -42,6 +43,7 @@ from app.execution_models import (
 )
 from app.models import EmployeeProfile, User, UserRole
 from app.services.project_gate_submission import MAX_EVIDENCE_SIZE_BYTES
+from app.services.outbox import OutboxService
 from app.services.whatsapp_media import MediaDownloadResult
 from app.project_models import (
     V2AuditEvent,
@@ -181,6 +183,7 @@ class InboundMessageMatchingApiTests(unittest.TestCase):
             VendorAcknowledgement.__table__,
             InboundMessage.__table__,
             OutboxEvent.__table__,
+            MessageDelivery.__table__,
             V2TemplateExternalGate.__table__,
             V2TemplateExternalGateTask.__table__,
             V2ProjectExternalGateTask.__table__,
@@ -1694,6 +1697,311 @@ class InboundMessageMatchingApiTests(unittest.TestCase):
         self.assertEqual(len(acks), 1)
 
     # ---- proof: no parallel business logic ---------------------------------
+
+    # ---- answers back to the vendor, and the PM notice ------------------
+
+    def events_of(self, prefix: str) -> list[OutboxEvent]:
+        return [row for row in self.outbox_rows() if row.event_type.startswith(prefix)]
+
+    def vendor_contact_id(self, phone: str) -> uuid.UUID:
+        with self.Session() as session:
+            return session.scalar(select(V2VendorContact.id).where(V2VendorContact.phone == phone))
+
+    def test_vendor_accept_is_confirmed_to_the_vendor_and_told_to_the_pm(self):
+        project = self.activate_project()
+        task = self.task_by_code(project["id"], "T001")
+        assignment_id = self.map_and_assign_vendor(project["id"], task.id, self.vendor_electrical_id)
+
+        self.post_inbound({
+            "provider_message_id": "wamid.reply-accept",
+            "sender_phone": VENDOR_ELECTRICAL_CONTACT_PHONE,
+            "message_text": f"accept {self.assignment_ref(assignment_id)}",
+        })
+
+        replies = self.events_of("vendor_reply.")
+        self.assertEqual([r.event_type for r in replies], ["vendor_reply.accepted"])
+        self.assertEqual(replies[0].aggregate_type, "vendor_reply")
+        self.assertEqual(replies[0].aggregate_id, self.vendor_contact_id(VENDOR_ELECTRICAL_CONTACT_PHONE))
+        self.assertEqual(replies[0].payload["task_id"], str(task.id))
+
+        notices = self.events_of("task.vendor_responded")
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0].aggregate_type, "task")
+        self.assertEqual(notices[0].aggregate_id, task.id)
+        self.assertEqual(notices[0].payload["response"], "accepted")
+        self.assertEqual(notices[0].payload["response_label"], "Job accepted")
+        self.assertEqual(notices[0].payload["vendor_label"], "Electrical Co (Ravi)")
+
+    def test_vendor_question_reaches_the_pm_with_the_question(self):
+        project = self.activate_project()
+        task = self.task_by_code(project["id"], "T001")
+        assignment_id = self.map_and_assign_vendor(project["id"], task.id, self.vendor_electrical_id)
+
+        self.post_inbound({
+            "provider_message_id": "wamid.reply-clarify",
+            "sender_phone": VENDOR_ELECTRICAL_CONTACT_PHONE,
+            "message_text": f"CLARIFY {self.assignment_ref(assignment_id)} Which wire gauge?",
+        })
+
+        self.assertEqual([r.event_type for r in self.events_of("vendor_reply.")], ["vendor_reply.question_sent"])
+        notice = self.events_of("task.vendor_responded")[0]
+        self.assertEqual(notice.payload["response_label"], "Question about the job")
+        self.assertEqual(notice.payload["note"], "Which wire gauge?")
+
+    def test_answering_twice_tells_the_vendor_it_was_already_answered(self):
+        project = self.activate_project()
+        task = self.task_by_code(project["id"], "T001")
+        assignment_id = self.map_and_assign_vendor(project["id"], task.id, self.vendor_electrical_id)
+        ref = self.assignment_ref(assignment_id)
+
+        for message_id, text in (("wamid.first", f"ACCEPT {ref}"), ("wamid.second", f"DECLINE {ref}")):
+            self.post_inbound({
+                "provider_message_id": message_id, "sender_phone": VENDOR_ELECTRICAL_CONTACT_PHONE, "message_text": text,
+            })
+
+        self.assertEqual(
+            [r.event_type for r in sorted(self.events_of("vendor_reply."), key=lambda r: r.created_at)],
+            ["vendor_reply.accepted", "vendor_reply.already_answered"],
+        )
+        self.assertEqual(len(self.events_of("task.vendor_responded")), 1)
+
+    def test_another_vendors_code_gets_the_same_answer_as_an_unknown_code(self):
+        project = self.activate_project()
+        task = self.task_by_code(project["id"], "T001")
+        assignment_id = self.map_and_assign_vendor(project["id"], task.id, self.vendor_electrical_id)
+        ref = self.assignment_ref(assignment_id)
+
+        self.post_inbound({
+            "provider_message_id": "wamid.other-vendor", "sender_phone": VENDOR_OTHER_CONTACT_PHONE,
+            "message_text": f"ACCEPT {ref}",
+        })
+        self.post_inbound({
+            "provider_message_id": "wamid.typo", "sender_phone": VENDOR_ELECTRICAL_CONTACT_PHONE,
+            "message_text": "ACCEPT 00000000",
+        })
+
+        replies = self.events_of("vendor_reply.")
+        self.assertEqual({r.event_type for r in replies}, {"vendor_reply.code_not_found"})
+        self.assertEqual({r.payload["ref"] for r in replies}, {ref, "00000000"})
+        self.assertNotIn("task_id", replies[0].payload)
+        self.assertEqual(self.events_of("task.vendor_responded"), [])
+
+    def test_help_text_is_sent_once_while_a_vendor_keeps_chatting(self):
+        for message_id in ("wamid.chat-1", "wamid.chat-2"):
+            self.post_inbound({
+                "provider_message_id": message_id, "sender_phone": VENDOR_ELECTRICAL_CONTACT_PHONE, "message_text": "ok sir",
+            })
+
+        self.assertEqual([r.event_type for r in self.events_of("vendor_reply.")], ["vendor_reply.not_understood"])
+        self.assertEqual([r.processing_status for r in self.inbound_rows()], ["rejected", "rejected"])
+
+    def test_vendor_reply_is_sent_as_text_to_the_vendor_who_wrote(self):
+        from app.services.message_dispatch import MessageDispatchService, ProviderSendResult
+
+        sent: list[tuple[str, str, dict]] = []
+
+        class CapturingAdapter:
+            provider_name = "capture"
+
+            def send(self, recipient_phone, template, payload):
+                sent.append((recipient_phone, template, payload))
+                return ProviderSendResult(ok=True, provider_message_id=f"wamid.{uuid.uuid4().hex}")
+
+        project = self.activate_project()
+        task = self.task_by_code(project["id"], "T001")
+        assignment_id = self.map_and_assign_vendor(project["id"], task.id, self.vendor_electrical_id)
+        with self.Session() as session:
+            MessageDispatchService(session, adapter=CapturingAdapter()).process_pending(limit=100)
+        sent.clear()
+
+        self.post_inbound({
+            "provider_message_id": "wamid.reply-decline", "sender_phone": VENDOR_ELECTRICAL_CONTACT_PHONE,
+            "message_text": f"DECLINE {self.assignment_ref(assignment_id)}",
+        })
+        with self.Session() as session:
+            MessageDispatchService(session, adapter=CapturingAdapter()).process_pending(limit=100)
+
+        replies = [s for s in sent if s[1] == "session_vendor_reply_declined"]
+        self.assertEqual(len(replies), 1)
+        phone, _template, payload = replies[0]
+        self.assertEqual(phone, VENDOR_ELECTRICAL_CONTACT_PHONE)
+        self.assertEqual(
+            payload,
+            {"text": f"You have declined the job {task.original_code} - {task.title} on project "
+                     f"{project['name']}. The site team has been told and will contact you if needed."},
+        )
+        # The PM notice goes to the PM/Supervisor (template still TBD in Meta).
+        notices = [s for s in sent if s[1] == "TBD_assignment_response"]
+        self.assertEqual({s[0] for s in notices}, {SUPERVISOR_PHONE, ""})
+
+    def test_tapped_quick_reply_button_runs_the_same_command(self):
+        project = self.activate_project()
+        task = self.task_by_code(project["id"], "T001")
+        assignment_id = self.map_and_assign_vendor(project["id"], task.id, self.vendor_electrical_id)
+        envelope = {
+            "object": "whatsapp_business_account",
+            "entry": [{"id": "waba", "changes": [{"field": "messages", "value": {
+                "messaging_product": "whatsapp",
+                "metadata": {"phone_number_id": "test-phone-number-id"},
+                "messages": [{
+                    "from": VENDOR_ELECTRICAL_CONTACT_PHONE.lstrip("+"),
+                    "id": "wamid.button-tap",
+                    "timestamp": "1700000000",
+                    "type": "button",
+                    "button": {"payload": f"ACCEPT {self.assignment_ref(assignment_id)}", "text": "Accept"},
+                }],
+            }}]}],
+        }
+        raw_body = json.dumps(envelope).encode("utf-8")
+        digest = hmac.new(WEBHOOK_SECRET.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        response = self.client.post(
+            "/api/v2/whatsapp/inbound", content=raw_body,
+            headers={"Content-Type": "application/json", "X-Hub-Signature-256": f"sha256={digest}"},
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.inbound_rows()[0].processing_status, "processed")
+        with self.Session() as session:
+            self.assertEqual(session.get(TaskVendorAssignment, uuid.UUID(assignment_id)).status, "acknowledged")
+
+    # ---- v2 templates, end to end -------------------------------------------
+
+    def dispatch_v2(self) -> list[tuple[str, str, dict]]:
+        """Runs one dispatch pass with the v2 templates on; returns every
+        (phone, template, payload) sent."""
+        from app.services.message_dispatch import MessageDispatchService, ProviderSendResult
+
+        sent: list[tuple[str, str, dict]] = []
+
+        class CapturingAdapter:
+            provider_name = "capture"
+
+            def send(self, recipient_phone, template, payload):
+                sent.append((recipient_phone, template, payload))
+                return ProviderSendResult(ok=True, provider_message_id=f"wamid.{uuid.uuid4().hex}")
+
+        original = settings.whatsapp_templates_v2
+        settings.whatsapp_templates_v2 = True
+        try:
+            with self.Session() as session:
+                MessageDispatchService(session, adapter=CapturingAdapter()).process_pending(limit=500)
+        finally:
+            settings.whatsapp_templates_v2 = original
+        return sent
+
+    @staticmethod
+    def component(payload: dict, kind: str, index: int = 0) -> dict:
+        matches = [c for c in payload["components"] if c["type"] == kind]
+        return matches[index]
+
+    def test_v2_project_activation_welcomes_staff_and_vendors_with_their_own_version(self):
+        project = self.create_draft()
+        self.act_as_pm()
+        self.client.post(f"/api/v2/projects/{project['id']}/vendors", json={"vendor_id": str(self.vendor_electrical_id)})
+        self.client.post(f"/api/v2/projects/{project['id']}/generate-tasks")
+        self.client.post(f"/api/v2/projects/{project['id']}/generate-dependencies")
+        self.act_as_admin()
+        response = self.client.post(f"/api/v2/projects/{project['id']}/activate", json={"reason": "Go live."})
+        self.assertEqual(response.status_code, 200, response.text)
+
+        sent = self.dispatch_v2()
+
+        supervisor = [s for s in sent if s[0] == SUPERVISOR_PHONE and s[1] == "project_added"]
+        self.assertEqual(len(supervisor), 1)
+        body = self.component(supervisor[0][2], "body")["parameters"]
+        self.assertEqual(body[0]["text"], "Site Supervisor")
+        self.assertEqual(self.component(supervisor[0][2], "header")["parameters"][0]["text"], "Futurex Fitout")
+        self.assertEqual(self.component(supervisor[0][2], "button")["parameters"][0]["text"], project["code"])
+
+        vendor = [s for s in sent if s[0] == VENDOR_ELECTRICAL_CONTACT_PHONE and s[1] == "vendor_added_to_project"]
+        self.assertEqual(len(vendor), 1)
+        self.assertEqual(self.component(vendor[0][2], "body")["parameters"][0]["text"], "Electrical Co")
+        self.assertEqual([c for c in vendor[0][2]["components"] if c["type"] == "button"], [])
+        self.assertNotIn("project_added", {s[1] for s in sent if s[0] == VENDOR_ELECTRICAL_CONTACT_PHONE})
+
+    def test_v2_vendor_job_goes_only_to_the_vendor_with_answer_buttons(self):
+        project = self.activate_project()
+        task = self.task_by_code(project["id"], "T001")
+        self.dispatch_v2()
+        assignment_id = self.map_and_assign_vendor(project["id"], task.id, self.vendor_electrical_id)
+
+        sent = self.dispatch_v2()
+
+        jobs = [s for s in sent if s[1] == "task_assigned_vendor"]
+        self.assertEqual([s[0] for s in jobs], [VENDOR_ELECTRICAL_CONTACT_PHONE])
+        ref = self.assignment_ref(assignment_id).upper()
+        payloads = [c["parameters"][0]["payload"] for c in jobs[0][2]["components"] if c["type"] == "button"]
+        self.assertEqual(payloads, [f"ACCEPT {ref}", f"DECLINE {ref}"])
+        body = [p["text"] for p in self.component(jobs[0][2], "body")["parameters"]]
+        self.assertEqual(body[0], "T001 - Task T001")
+        self.assertTrue(body[3].startswith("Supervisor"))
+        self.assertEqual({s[0] for s in sent if s[1] == "vendor_added_to_project"}, {VENDOR_ELECTRICAL_CONTACT_PHONE})
+
+    def test_v2_status_change_names_who_changed_it_with_a_link_to_the_project(self):
+        project = self.activate_project()
+        task = self.task_by_code(project["id"], "T001")
+        self.dispatch_v2()
+        self.post_inbound({
+            "provider_message_id": "wamid.v2-status", "sender_phone": SUPERVISOR_PHONE,
+            "message_text": f"STATUS {task.original_code} ready",
+        })
+
+        sent = [s for s in self.dispatch_v2() if s[1] == "task_status_changed"]
+
+        self.assertTrue(sent)
+        body = [p["text"] for p in self.component(sent[0][2], "body")["parameters"]]
+        self.assertEqual(body[:4], ["T001 - Task T001", "Planned", "Ready", "Supervisor"])
+        self.assertEqual(self.component(sent[0][2], "button")["parameters"][0]["text"], project["code"])
+
+    def test_v2_rescheduled_task_reaches_its_vendor_in_the_vendor_version(self):
+        project = self.activate_project()
+        task = self.task_by_code(project["id"], "T001")
+        self.map_and_assign_vendor(project["id"], task.id, self.vendor_electrical_id)
+        self.dispatch_v2()
+        with self.Session.begin() as session:
+            OutboxService(session).emit(
+                event_type="task.rescheduled", aggregate_type="task", aggregate_id=task.id,
+                payload={
+                    "task_id": str(task.id), "project_id": project["id"],
+                    "before_planned_start_date": "2026-08-01", "before_planned_end_date": "2026-08-01",
+                    "planned_start_date": "2026-08-04", "planned_end_date": "2026-08-05", "reason": "Tiles late",
+                },
+                idempotency_key="test-reschedule",
+            )
+
+        sent = self.dispatch_v2()
+
+        vendor = [s for s in sent if s[0] == VENDOR_ELECTRICAL_CONTACT_PHONE]
+        self.assertEqual([s[1] for s in vendor], ["vendor_task_dates_changed"])
+        body = [p["text"] for p in self.component(vendor[0][2], "body")["parameters"]]
+        self.assertEqual(body[1:4], ["01 Aug 2026 to 01 Aug 2026", "04 Aug 2026 to 05 Aug 2026", "Tiles late"])
+        self.assertIn(("task_dates_changed"), {s[1] for s in sent if s[0] == SUPERVISOR_PHONE})
+
+    def test_v2_approval_assignment_goes_only_to_the_assignee_with_answer_buttons(self):
+        project = self.activate_project()
+        self.dispatch_v2()
+        approval = self.make_gate_approval(project["id"], assigned_to_user_id=SUPERVISOR_ID)
+        with self.Session.begin() as session:
+            OutboxService(session).emit(
+                event_type="project_external_approval.assigned", aggregate_type="project_external_approval",
+                aggregate_id=approval.id,
+                payload={
+                    "approval_id": str(approval.id), "project_id": project["id"],
+                    "assigned_to_user_id": str(SUPERVISOR_ID), "assigned_by": str(PM_ID),
+                },
+                idempotency_key="test-gate-assigned",
+            )
+
+        sent = self.dispatch_v2()
+
+        self.assertEqual([(s[0], s[1]) for s in sent], [(SUPERVISOR_PHONE, "approval_assigned")])
+        ref = approval.id.hex[:8].upper()
+        buttons = [c for c in sent[0][2]["components"] if c["type"] == "button"]
+        self.assertEqual(
+            [b["parameters"][0].get("payload") or b["parameters"][0].get("text") for b in buttons],
+            [f"GATEACCEPT {ref}", f"GATEDECLINE {ref}", project["code"]],
+        )
+        self.assertEqual(self.component(sent[0][2], "body")["parameters"][2]["text"], "PM")
 
     def test_no_duplicated_business_logic_in_new_files(self):
         """Static-inspection proof (not just behavioral): the new files

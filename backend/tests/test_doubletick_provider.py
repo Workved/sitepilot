@@ -114,6 +114,14 @@ class DoubleTickAdapterTests(unittest.TestCase):
         self.assertEqual(result.failure_code, "template_unapproved")
         post.assert_not_called()
 
+    def test_free_form_text_is_refused_without_calling_doubletick(self):
+        with patch("app.services.whatsapp_provider.httpx.post") as post:
+            result = self.adapter.send("+919000000010", "session_vendor_reply_accepted", {"text": "Thank you."})
+
+        self.assertFalse(result.ok)
+        self.assertEqual(result.failure_code, "text_unsupported")
+        post.assert_not_called()
+
     def test_a_missing_phone_fails_without_calling_doubletick(self):
         with patch("app.services.whatsapp_provider.httpx.post") as post:
             result = self.adapter.send("", "task_status_update", _status_update_payload())
