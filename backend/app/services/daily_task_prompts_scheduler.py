@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 from app.config import settings
 from app.database import SessionLocal
+from app.services.admin_daily_digest import AdminDailyDigestService
 from app.services.escalation import EscalationService
 from app.services.task_reminders import TaskReminderService
 
@@ -53,6 +54,8 @@ def run_daily_task_prompts_pass() -> int:
             ("send_due_reminders", lambda: reminders.send_due_reminders(now)),
             ("sweep_task_followups", lambda: escalation.sweep_task_followups(now)),
             ("sweep_task_escalations", lambda: escalation.sweep_task_escalations(now)),
+            # the 5 PM IST urgent digest for Admins/Super Admins.
+            ("admin_daily_digest", lambda: AdminDailyDigestService(db).send_due(now)),
         ):
             try:
                 processed += len(call())

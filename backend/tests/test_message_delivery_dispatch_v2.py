@@ -678,7 +678,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
 
     # ---- 8. Phase 1b: project_external_approval recipient resolution ------
 
-    def test_project_external_approval_assigned_event_resolves_admin_and_assignee(self):
+    def test_project_external_approval_assigned_event_resolves_only_the_assignee(self):
         approval_id = self._make_gate_approval(assigned_to_user_id=INTERNAL_EMPLOYEE_ID)
 
         with self.Session() as session:
@@ -696,7 +696,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
 
         deliveries = self._deliveries_for(event_id)
         recipient_employee_ids = {d.recipient_employee_id for d in deliveries}
-        self.assertEqual(recipient_employee_ids, {self.internal_employee_employee_id, self.admin_employee_id})
+        self.assertEqual(recipient_employee_ids, {self.internal_employee_employee_id})
         for delivery in deliveries:
             self.assertEqual(delivery.status, "sent")
 
@@ -720,7 +720,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
         recipient_employee_ids = {d.recipient_employee_id for d in deliveries}
         self.assertEqual(recipient_employee_ids, {self.admin_employee_id})
 
-    def test_task_approval_recorded_event_resolves_admin_as_cc_alongside_pm_supervisor(self):
+    def test_task_approval_recorded_event_resolves_pm_supervisor_without_admin(self):
         with self.Session() as session:
             event_id = self._create_event(
                 session, event_type="task.approval_recorded", aggregate_type="task",
@@ -734,10 +734,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
 
         deliveries = self._deliveries_for(event_id)
         recipient_employee_ids = {d.recipient_employee_id for d in deliveries}
-        self.assertEqual(
-            recipient_employee_ids,
-            {self.pm_employee_id, self.supervisor_employee_id, self.admin_employee_id},
-        )
+        self.assertEqual(recipient_employee_ids, {self.pm_employee_id, self.supervisor_employee_id})
 
     # ---- event selection: new events are never starved by retries ----------
 
@@ -948,7 +945,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
         pm = by_recipient[self.pm_employee_id]
         self.assertEqual((pm.status, pm.failure_code, pm.attempt_count), ("failed", "missing_phone", 1))
 
-    def test_gate_unassigned_reaches_previous_assignee_and_admin(self):
+    def test_gate_unassigned_reaches_previous_assignee_only(self):
         # By dispatch time the gate has no assignee any more; the employee who
         # lost it is only known from the payload.
         approval_id = self._make_gate_approval(assigned_to_user_id=None)
@@ -966,7 +963,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
             MessageDispatchService(session).process_pending()
 
         recipient_employee_ids = [d.recipient_employee_id for d in self._deliveries_for(event_id)]
-        self.assertCountEqual(recipient_employee_ids, [self.internal_employee_employee_id, self.admin_employee_id])
+        self.assertCountEqual(recipient_employee_ids, [self.internal_employee_employee_id])
 
     def test_gate_reassigned_reaches_new_and_previous_assignee_once_each(self):
         approval_id = self._make_gate_approval(assigned_to_user_id=SUPERVISOR_ID)
@@ -989,7 +986,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
         recipient_employee_ids = [d.recipient_employee_id for d in self._deliveries_for(event_id)]
         self.assertCountEqual(
             recipient_employee_ids,
-            [self.supervisor_employee_id, self.internal_employee_employee_id, self.admin_employee_id],
+            [self.supervisor_employee_id, self.internal_employee_employee_id],
         )
 
     def test_gate_assigned_does_not_add_a_previous_assignee(self):
@@ -1011,11 +1008,10 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
             MessageDispatchService(session).process_pending()
 
         recipient_employee_ids = [d.recipient_employee_id for d in self._deliveries_for(event_id)]
-        self.assertCountEqual(recipient_employee_ids, [self.internal_employee_employee_id, self.admin_employee_id])
+        self.assertCountEqual(recipient_employee_ids, [self.internal_employee_employee_id])
 
     def test_task_status_changed_event_does_not_resolve_admin(self):
-        # task.status_changed is NOT in _ADMIN_CC_TASK_EVENTS - only PM/
-        # Supervisor are resolved, same as before Phase 1b.
+        # Only PM/Supervisor are resolved; Admins get only the 5 PM digest.
         with self.Session() as session:
             event_id = self._create_event(
                 session, event_type="task.status_changed", aggregate_type="task",
@@ -1032,12 +1028,8 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
         self.assertEqual(recipient_employee_ids, {self.pm_employee_id, self.supervisor_employee_id})
         self.assertNotIn(self.admin_employee_id, recipient_employee_ids)
 
-    def test_weekly_summary_generated_event_resolves_admin_alongside_pm_supervisor(self):
-        # Plan Phase 8: report.weekly_summary_generated is aggregate_type
-        # "project", which _resolve_pm_supervisor_recipients already reaches
-        # PM/Supervisor through unchanged - this test is about the new
-        # _ADMIN_CC_PROJECT_EVENTS allowlist widening that same branch to
-        # also resolve Admin, mirroring _ADMIN_CC_TASK_EVENTS's pattern.
+    def test_weekly_summary_generated_event_resolves_pm_supervisor_without_admin(self):
+        # Admins get only the 5 PM urgent digest, not the weekly summary.
         with self.Session() as session:
             event_id = self._create_event(
                 session, event_type="report.weekly_summary_generated", aggregate_type="project",
@@ -1053,10 +1045,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
 
         deliveries = self._deliveries_for(event_id)
         recipient_employee_ids = {d.recipient_employee_id for d in deliveries}
-        self.assertEqual(
-            recipient_employee_ids,
-            {self.pm_employee_id, self.supervisor_employee_id, self.admin_employee_id},
-        )
+        self.assertEqual(recipient_employee_ids, {self.pm_employee_id, self.supervisor_employee_id})
 
     def test_role_change_requested_event_does_not_resolve_admin(self):
         # project.role_change_requested is NOT in _ADMIN_CC_PROJECT_EVENTS -
@@ -1664,9 +1653,85 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
         deliveries = self._dispatch_one("task.status_changed", {"target_status": "in_progress"})
         self.assertEqual(self._recipient_ids(deliveries), {self.supervisor_employee_id})
 
-    def test_admin_copy_of_an_approval_is_kept_without_membership(self):
+    def test_admins_get_no_copy_of_an_approval(self):
         deliveries = self._dispatch_one("task.approval_recorded", {"decision": "approved"})
-        self.assertIn(self.admin_employee_id, self._recipient_ids(deliveries))
+        self.assertNotIn(self.admin_employee_id, self._recipient_ids(deliveries))
+
+    # ---- Admins: only the 5 PM digest, plus requests only they can act on ----
+
+    def _make_admin_a_project_member(self, role: str = "project_manager") -> None:
+        with self.Session.begin() as session:
+            session.add(V2ProjectMembership(
+                project_id=self.project_id, employee_id=self.admin_employee_id, project_role=role, assigned_by=PM_ID, assignment_reason="Test",
+            ))
+
+    def test_an_admin_who_is_a_project_member_gets_no_routine_messages(self):
+        self._make_admin_a_project_member()
+        for event_type in ("task.status_changed", "task.delay_recorded", "task.blocker_created", "task.sla_escalated"):
+            with self.subTest(event_type=event_type):
+                deliveries = self._dispatch_one(event_type, {"target_status": "in_progress"})
+                self.assertNotIn(self.admin_employee_id, self._recipient_ids(deliveries))
+                self.assertIn(self.pm_employee_id, self._recipient_ids(deliveries))
+
+    def test_a_super_admin_who_is_a_project_member_gets_no_project_messages(self):
+        self._make_admin_a_project_member("site_supervisor")
+        with self.Session.begin() as session:
+            session.get(User, ADMIN_ID).role = UserRole.super_admin
+        with self.Session() as session:
+            event_id = self._create_event(
+                session, event_type="project.role_change_requested", aggregate_type="project",
+                aggregate_id=self.project_id, payload={"project_id": str(self.project_id)},
+            )
+            session.commit()
+        with self.Session() as session:
+            MessageDispatchService(session).process_pending()
+        self.assertEqual(
+            self._recipient_ids(self._deliveries_for(event_id)), {self.pm_employee_id, self.supervisor_employee_id},
+        )
+
+    def test_the_daily_digest_reaches_only_admins(self):
+        with self.Session.begin() as session:
+            session.get(User, SUPERVISOR_ID).role = UserRole.super_admin
+        with self.Session() as session:
+            event_id = self._create_event(
+                session, event_type="admin.daily_urgent_digest", aggregate_type="project",
+                aggregate_id=self.project_id,
+                payload={"project_id": str(self.project_id), "project_name": "P1", "project_code": "P1"},
+            )
+            session.commit()
+        with self.Session() as session:
+            MessageDispatchService(session).process_pending()
+        deliveries = self._deliveries_for(event_id)
+        self.assertEqual(self._recipient_ids(deliveries), {self.admin_employee_id, self.supervisor_employee_id})
+        self.assertEqual({d.template for d in deliveries}, {"siteops_admin_daily_urgent"})
+
+    def test_a_gate_submitted_for_decision_still_reaches_admins_at_once(self):
+        approval_id = self._make_gate_approval(assigned_to_user_id=INTERNAL_EMPLOYEE_ID)
+        with self.Session() as session:
+            event_id = self._create_event(
+                session, event_type="project_external_approval.submitted", aggregate_type="project_external_approval",
+                aggregate_id=approval_id, payload={"approval_id": str(approval_id)},
+            )
+            session.commit()
+        with self.Session() as session:
+            MessageDispatchService(session).process_pending()
+        self.assertEqual(
+            self._recipient_ids(self._deliveries_for(event_id)),
+            {self.internal_employee_employee_id, self.admin_employee_id},
+        )
+
+    def test_a_gate_assigned_to_an_admin_by_name_reaches_them(self):
+        approval_id = self._make_gate_approval(assigned_to_user_id=ADMIN_ID)
+        with self.Session() as session:
+            event_id = self._create_event(
+                session, event_type="project_external_approval.assigned", aggregate_type="project_external_approval",
+                aggregate_id=approval_id,
+                payload={"approval_id": str(approval_id), "assigned_to_user_id": str(ADMIN_ID)},
+            )
+            session.commit()
+        with self.Session() as session:
+            MessageDispatchService(session).process_pending()
+        self.assertEqual(self._recipient_ids(self._deliveries_for(event_id)), {self.admin_employee_id})
 
     def test_progress_items_and_decision_status_steps_reach_every_reviewer(self):
         for event_type, payload in (
@@ -1735,7 +1800,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
                 session, event_type="project.role_change_requested", aggregate_type="project",
                 aggregate_id=self.project_id, payload={"project_id": str(self.project_id)},
             )
-            # 3. Admin CC project event (`report.weekly_summary_generated`) reaches active Supervisor + active Admin
+            # 3. `report.weekly_summary_generated` reaches only the active Supervisor (no Admin copy)
             ev3 = self._create_event(
                 session, event_type="report.weekly_summary_generated", aggregate_type="project",
                 aggregate_id=self.project_id, payload={"project_id": str(self.project_id)},
@@ -1747,10 +1812,7 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
 
         self.assertEqual(self._recipient_ids(self._deliveries_for(ev1)), {self.supervisor_employee_id})
         self.assertEqual(self._recipient_ids(self._deliveries_for(ev2)), {self.supervisor_employee_id})
-        self.assertEqual(
-            self._recipient_ids(self._deliveries_for(ev3)),
-            {self.supervisor_employee_id, self.admin_employee_id},
-        )
+        self.assertEqual(self._recipient_ids(self._deliveries_for(ev3)), {self.supervisor_employee_id})
 
     def test_deactivated_admin_and_deactivated_gate_assignee_do_not_receive_gate_events(self):
         approval_id = self._make_gate_approval(assigned_to_user_id=INTERNAL_EMPLOYEE_ID)
@@ -1768,8 +1830,8 @@ class MessageDeliveryDispatchTests(unittest.TestCase):
         with self.Session() as session:
             MessageDispatchService(session).process_pending()
 
-        # Only active Admin receives the notification; deactivated gate assignee is excluded
-        self.assertEqual(self._recipient_ids(self._deliveries_for(ev_id)), {self.admin_employee_id})
+        # The deactivated assignee is excluded, and Admins get no copy.
+        self.assertEqual(self._recipient_ids(self._deliveries_for(ev_id)), set())
 
     def test_meta_cloud_api_adapter_blocks_unapproved_tbd_placeholder_templates_cleanly(self):
         from unittest.mock import patch

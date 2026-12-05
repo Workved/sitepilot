@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     # button, vendor versions; tools/siteops_templates_v2.py). Turn on only
     # once Meta has approved them - until then the v1 templates are sent.
     whatsapp_templates_v2: bool = False
+    # The 5 PM IST urgent digest for Admins and Super Admins
+    # (`siteops_admin_daily_urgent` template, WHATSAPP_TEMPLATES.md #14), the
+    # only routine message they get. Off until Meta approves the template.
+    admin_daily_digest_enabled: bool = False
     evidence_retention_months: int = 6
     # Once a day: this is housekeeping against a 6-month window, not a
     # time-sensitive path - polling more often than daily costs a query for

@@ -255,8 +255,9 @@ class ReminderAudienceTests(ReminderHarness):
     def test_overdue_warning_goes_to_the_assignee(self):
         self.assertEqual(self.recipients("task.sla_overdue"), {self.employee[1].id})
 
-    def test_escalation_goes_to_the_pm_and_admins(self):
-        self.assertEqual(self.recipients("task.sla_escalated"), {self.pm[1].id, self.admin[1].id})
+    def test_escalation_goes_to_the_pm_only(self):
+        # Admins see overdue tasks in the 5 PM urgent digest instead.
+        self.assertEqual(self.recipients("task.sla_escalated"), {self.pm[1].id})
 
     def test_start_check_keeps_its_audience(self):
         self.assertEqual(
