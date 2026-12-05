@@ -332,6 +332,58 @@ and the registry together.
 
 ---
 
+## 14. `siteops_admin_daily_urgent`
+
+The 5 PM IST urgent digest, the only routine message Admins and Super Admins
+get (`backend/app/services/admin_daily_digest.py`). One per project, and only
+for a project with something urgent. Submitted to Meta through the API on
+2026-12-05 (template id 2329403767847665), approved the same day.
+
+| Setting | Value |
+|---|---|
+| Category | Utility |
+| Language | English (`en`) |
+| Header | Text: `Daily urgent update` |
+| Footer | `Workved SiteOps` |
+
+```
+*Project: {{1}}*
+Status as of 5 PM, {{2}}.
+
+*Delayed tasks:* {{3}}
+*Most delayed:* {{4}}
+*Delays reported today:* {{5}}
+*Overdue approvals:* {{6}}
+*Escalated (no update):* {{7}}
+
+Please review these in SiteOps and follow up with the project team.
+```
+
+Button: Visit website, **dynamic**, `Open in SiteOps` ->
+`https://sitepilot-brown.vercel.app/?tab=projects&project={{1}}`
+(the code fills `{{1}}` with the project code).
+
+| Variable | Field | Sample |
+|---|---|---|
+| `{{1}}` | Project name | Sharma Villa |
+| `{{2}}` | Date | 05 Dec 2026 |
+| `{{3}}` | Delayed tasks (open, past planned end) | 3 |
+| `{{4}}` | Most-delayed task | T012 Tiling - 6 days late |
+| `{{5}}` | Delays recorded today | 1 |
+| `{{6}}` | External approvals past due, undecided | 1 |
+| `{{7}}` | Tasks/approvals escalated to Admin, still open | 0 |
+
+**Who gets messages instantly instead:** Admins only get these right away:
+a gate submitted for their decision, a task review or approval that nobody
+on the project can do, a gate assigned to them by name, their own welcome
+or offboarding notice, and replies to their own WhatsApp commands.
+
+**Turning #14 on:** once approved, set `ADMIN_DAILY_DIGEST_ENABLED=true` on
+Render. Admins stop getting routine messages as soon as this code deploys,
+even before the digest is switched on.
+
+---
+
 ## Notes
 
 - **Replies (ACCEPT / GATEACCEPT)** only work once Meta's webhook reaches the

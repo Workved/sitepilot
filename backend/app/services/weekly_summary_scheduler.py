@@ -18,9 +18,9 @@ scheduler rather than a per-service bypass).
 
 On a successful generate, emits `report.weekly_summary_generated`
 (`aggregate_type="project"`) - already routed to PM/Supervisor by
-`message_dispatch.py`'s existing `project` branch, plus Admin via this
-phase's `_ADMIN_CC_PROJECT_EVENTS` allowlist, with zero further wiring
-needed here.
+`message_dispatch.py`'s existing `project` branch, with zero further
+wiring needed here. Admins don't get it: they only get the 5 PM urgent
+digest (`admin_daily_digest.py`).
 """
 
 from __future__ import annotations

@@ -100,8 +100,6 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
         "task_verification_recorded", "en", ("task_id", "decision", "remarks", "decision_mode"),
     ),
     "task.approval_recorded": TemplateSpec(
-        # BR-008: Admin is a recipient here (see message_dispatch.py's
-        # `_ADMIN_CC_TASK_EVENTS`), never the decision-maker of record.
         "task_approval_decision", "en", ("task_label", "project_name", "decision_label", "remarks"),
     ),
     "task.blocker_created": TemplateSpec(
@@ -168,8 +166,8 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
     "task.escalated_to_admin": TemplateSpec(
         # Plan Phase 6: emitted by `EscalationService.sweep_task_escalations`
         # once a `followup`-stage tracking row has stayed open >= 6h and the
-        # task is still stale on live re-check. Admin reached via
-        # `message_dispatch.py`'s `_ADMIN_CC_TASK_EVENTS`.
+        # task is still stale on live re-check. Goes to the PM/Supervisor;
+        # Admins see it in the 5 PM urgent digest instead.
         "task_escalated_to_admin", "en", ("task_id", "lifecycle_status", "update_sla_hours"),
     ),
     "task.readiness_check": TemplateSpec(
@@ -207,7 +205,7 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
         "task_sla_overdue", "en", ("task_label", "project_name", "planned_end_date_label"),
     ),
     "task.sla_escalated": TemplateSpec(
-        # 09:30 IST (EOD + 15h), same condition, to PM and Admin.
+        # 09:30 IST (EOD + 15h), same condition, to the PM (Admins: 5 PM digest).
         "task_sla_escalated", "en", ("task_id", "planned_end_date"),
     ),
     # ---- project events -------------------------------------------------
@@ -261,10 +259,8 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
         # Plan Phase 6: emitted by
         # `EscalationService.sweep_approval_escalations` once a
         # `followup`-stage tracking row has stayed open >= 6h and the
-        # approval is still `assigned` on live re-check. Admin already
-        # resolves unconditionally for every project_external_approval.*
-        # event via `message_dispatch.py`'s own branch - no allowlist entry
-        # needed here.
+        # approval is still `assigned` on live re-check. Goes to the
+        # assignee; Admins see it in the 5 PM urgent digest instead.
         "external_approval_escalated_to_admin", "en", ("approval_id", "assigned_to_user_id", "due_at"),
     ),
     "project_external_approval.due_reminder": TemplateSpec(
@@ -278,6 +274,15 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
     # Every entry below is a TBD_ placeholder (KTD14) - no literal template
     # body copy exists anywhere in this codebase; see the module-level note
     # above DEFAULT_TEMPLATE.
+    # The 5 PM urgent digest for Admins/Super Admins
+    # (app.services.admin_daily_digest; WHATSAPP_TEMPLATES.md #14). The button
+    # opens the project in SiteOps.
+    "admin.daily_urgent_digest": TemplateSpec(
+        "siteops_admin_daily_urgent", "en",
+        ("project_name", "digest_date", "delayed_tasks", "most_delayed",
+         "delays_reported_today", "overdue_approvals", "escalations"),
+        url_button_field="project_code",
+    ),
     "project.activated": TemplateSpec(
         "TBD_project_activated", "en", ("project_id", "project_name"),
     ),
@@ -335,8 +340,7 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
     # ---- gate command WhatsApp confirmations (U15) -------------------------
     # Sender-facing confirmations for the six gate commands
     # (GATEACCEPT/DECLINE/STATUS/OPEN/CLOSE/DECIDE) - distinct from the
-    # Admin-facing project_external_approval.accepted/.declined above, which
-    # keep notifying Admin unchanged.
+    # project_external_approval.accepted/.declined above.
     "gate_confirmation.accepted": TemplateSpec(
         "TBD_gate_confirmation_accepted", "en", ("actor_user_id", "gate_name", "project_name"),
     ),
@@ -409,8 +413,8 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
         # "weekly summary ready" notice specifically - the closest
         # doc-aligned name is used, flagged for later product review per
         # the plan's Decisions section. `aggregate_type="project"` routes
-        # this through `_resolve_pm_supervisor_recipients` unchanged, plus
-        # Admin via `message_dispatch.py`'s `_ADMIN_CC_PROJECT_EVENTS`.
+        # this through `_resolve_pm_supervisor_recipients` unchanged (Admins
+        # get only the 5 PM urgent digest).
         "weekly_project_summary", "en", ("project_id", "report_snapshot_id"),
     ),
     # ---- broadcast events (Milestone 1 Phase 2) --------------------------

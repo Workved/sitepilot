@@ -27,17 +27,21 @@ Admin acting on a project is never a project *member* and therefore can
 never be selected as a notification recipient via that path, independent of
 their `User.role`.
 
-This is narrower than a claim about `_resolve_recipients` as a whole,
-though: `_resolve_admin_recipients` (Phase 1b) is a second, deliberately
-separate resolver that DOES query `User.role in (admin, super_admin)`
-directly - it is invoked only for an explicit allowlist of event types
-(every `project_external_approval.*` event, `task.approval_recorded` via
-`_ADMIN_CC_TASK_EVENTS`, and `report.weekly_summary_generated` via Phase 8's
-`_ADMIN_CC_PROJECT_EVENTS`), never as a blanket widening of the PM/
-Supervisor path, and never changes what `_ACCOUNTABLE_ROLES` itself means.
-Admin becomes a WhatsApp *recipient* on those specific events (visibility),
-never an approver - BR-008's PM-primary approval authority in
-`task_approval.py` is untouched.
+Admins and Super Admins get no routine WhatsApp traffic. They hear about
+urgent problems once a day, in the 5 PM IST urgent digest
+(`admin.daily_urgent_digest`, one per project with something urgent - see
+`app.services.admin_daily_digest`). The only messages that still reach them
+straight away are:
+
+* requests only an Admin can act on (`_ADMIN_ACTION_EVENTS` and the
+  no-eligible-reviewer cases in `_admin_action_needed`), and
+* messages addressed to them personally: their own welcome/offboarding
+  notice (`user` aggregate), replies to their own WhatsApp commands
+  (`gate_command_confirmation`), and a gate assigned to them by name.
+
+Everything else is filtered by `_hold_back_admins`, which also drops an
+Admin who happens to be a PM/Supervisor member of the project: on that
+project they still only get the digest.
 
 Recipient resolution never silently drops a project member (PM/Supervisor)
 or a vendor's primary contact for lacking a phone number: it always
@@ -166,26 +170,21 @@ _PERMANENT_FAILURE_CODES = (
 # later passes, but only this many times in total per delivery.
 _MAX_DELIVERY_ATTEMPTS = 5
 
-# Phase 1b (locked decision #1): Class A approval decisions are the one
-# task-event class where Admin becomes a CC recipient - visibility only,
-# never authority. BR-008's PM-primary approve/reject flow in
-# task_approval.py is unchanged; this only widens who is *notified* of the
-# outcome it already decided. Deliberately narrow - do not add every task
-# event here.
-#
-# Phase 6 adds `task.escalated_to_admin` (`EscalationService.
-# sweep_task_escalations`): a task that reaches the admin-escalation stage
-# is, by definition, an Admin-visibility event - the same "visibility, not
-# authority" rationale as the Class A decision above.
-_ADMIN_CC_TASK_EVENTS = {"task.approval_recorded", "task.escalated_to_admin"}
+# The once-a-day urgent summary for Admins and Super Admins - the only
+# routine message they get. See `app.services.admin_daily_digest`.
+ADMIN_DIGEST_EVENT = "admin.daily_urgent_digest"
 
-# Plan Phase 8: mirrors `_ADMIN_CC_TASK_EVENTS`'s exact pattern for the
-# `project` aggregate branch. Deliberately a narrow allowlist, not a
-# blanket "every project.* event reaches Admin" widening - the plan's own
-# framing is that Admin is pushed the weekly summary specifically, not
-# every project-aggregate event `_resolve_pm_supervisor_recipients` already
-# reaches PM/Supervisor for.
-_ADMIN_CC_PROJECT_EVENTS = {"report.weekly_summary_generated"}
+# Events that ask Admins to act because only an Admin can: an external
+# approval (gate) submitted for decision - only an Admin may decide one
+# (`project_gate_decision.py`). These still go out immediately.
+_ADMIN_ACTION_EVENTS = frozenset({"project_external_approval.submitted"})
+
+# Aggregates whose recipient is one specific person the message is about
+# (their own welcome or offboarding, a reply to their own WhatsApp command,
+# a vendor contact's welcome). An Admin is never held back from these.
+_PERSONAL_AGGREGATES = frozenset({"user", "gate_command_confirmation", "vendor_contact"})
+
+_ADMIN_USER_ROLES = (UserRole.admin, UserRole.super_admin)
 
 # Phase 7: the four daily-prompt event types `daily_task_prompts.py` emits.
 # Per the doc's own §5-§6 readiness/start/midday/EOD templates, the assigned
@@ -209,11 +208,12 @@ _EXECUTION_OUTCOME_EVENTS = frozenset({
 # Reminders that go to their own audience instead of the
 # default PM/Supervisor set: the pre-start warning to the assignee, the
 # Supervisor and the vendor delegated to the task, the overdue warning to the assignee (the Supervisor when nobody
-# is assigned), the overdue escalation to the PM and Admins.
+# is assigned), the overdue escalation to the PM. Admins see overdue tasks
+# in the 5 PM digest instead.
 _REMINDER_AUDIENCES: dict[str, frozenset[str]] = {
     "task.prestart_warning": frozenset({"assignee", "supervisor", "vendor"}),
     "task.sla_overdue": frozenset({"assignee", "supervisor_if_unassigned"}),
-    "task.sla_escalated": frozenset({"pm", "admin"}),
+    "task.sla_escalated": frozenset({"pm"}),
 }
 
 # Gate events whose payload names a previous assignee who must also be told
@@ -575,9 +575,7 @@ class MessageDispatchService:
 
     def _resolve_reminder_audience(self, task: Task, event_type: str) -> list[Recipient]:
         """Reminders with their own audience (see
-        `_REMINDER_AUDIENCES`), still limited to active project members; the
-        escalation's Admin copy is added after that filter, as for every other
-        Admin copy (visibility, not membership)."""
+        `_REMINDER_AUDIENCES`), still limited to active project members."""
         audience = _REMINDER_AUDIENCES[event_type]
         recipients: list[Recipient] = []
         if "assignee" in audience:
@@ -589,8 +587,6 @@ class MessageDispatchService:
         recipients = self._only_active_project_members(task.project_id, recipients)
         if "vendor" in audience:
             recipients.extend(self._resolve_vendor_recipient_for_task(task))
-        if "admin" in audience:
-            recipients.extend(self._resolve_admin_recipients())
         return _unique_recipients(recipients)
 
     def _resolve_internal_employee_recipient(self, task: Task) -> list[Recipient]:
@@ -806,7 +802,44 @@ class MessageDispatchService:
             return "self"
         return "staff"
 
+    def _admin_employee_ids(self, recipients: list[Recipient]) -> set[uuid.UUID]:
+        employee_ids = {r.employee_id for r in recipients if r.employee_id is not None}
+        if not employee_ids:
+            return set()
+        return set(self.db.scalars(
+            select(EmployeeProfile.id)
+            .join(User, User.id == EmployeeProfile.user_id)
+            .where(EmployeeProfile.id.in_(employee_ids), User.role.in_(_ADMIN_USER_ROLES))
+        ))
+
+    def _hold_back_admins(self, recipients: list[Recipient], keep: set[uuid.UUID]) -> list[Recipient]:
+        """Drops every Admin/Super Admin recipient except those in `keep`
+        (employee ids the message is personally for, or who must act on it).
+        Admins hear about everything else in the 5 PM urgent digest."""
+        admin_ids = self._admin_employee_ids(recipients) - keep
+        return [r for r in recipients if r.employee_id not in admin_ids]
+
+    def _admin_action_needed(self, task: Task, event: OutboxEvent) -> bool:
+        """A task request that only an Admin can act on right now - see
+        `_submission_needs_admin_reviewer` / `_approval_needs_admin`."""
+        return self._submission_needs_admin_reviewer(task, event) or self._approval_needs_admin(task, event)
+
     def _resolve_recipients(self, event: OutboxEvent) -> list[Recipient]:
+        """Everyone this event's message goes to, after holding back Admins
+        and Super Admins (see the module docstring)."""
+        if event.aggregate_type in _PERSONAL_AGGREGATES:
+            return self._resolve_event_recipients(event)
+        if event.event_type == ADMIN_DIGEST_EVENT:
+            return self._resolve_admin_recipients()
+        keep: set[uuid.UUID] = set()
+        recipients = self._resolve_event_recipients(event, keep)
+        return self._hold_back_admins(recipients, keep)
+
+    def _resolve_event_recipients(self, event: OutboxEvent, keep: set[uuid.UUID] | None = None) -> list[Recipient]:
+        """The event's audience before Admins are held back. Adds to `keep`
+        the employee ids who must still hear about it even if they are an
+        Admin: Admins asked to act, and a gate's named assignee."""
+        keep = set() if keep is None else keep
         recipients: list[Recipient] = []
         if event.aggregate_type == "task":
             task = self.db.get(Task, event.aggregate_id)
@@ -852,12 +885,13 @@ class MessageDispatchService:
                 adder = self._resolve_user_id_recipient((event.payload or {}).get("added_by"))
                 adder_ids = {r.employee_id for r in adder}
                 recipients = [r for r in recipients if r.employee_id not in adder_ids]
-            if event.event_type in _ADMIN_CC_TASK_EVENTS:
-                # Added after the membership filter: Admin has no project
-                # membership, and this copy is visibility, not authority.
-                recipients.extend(self._resolve_admin_recipients())
-            elif self._submission_needs_admin_reviewer(task, event) or self._approval_needs_admin(task, event):
-                recipients.extend(self._resolve_admin_recipients())
+            if self._admin_action_needed(task, event):
+                # Nobody on the project can act on this, so Admins are asked
+                # straight away (added after the membership filter: Admin has
+                # no project membership).
+                admins = self._resolve_admin_recipients()
+                recipients.extend(admins)
+                keep.update(r.employee_id for r in admins)
             recipients = _unique_recipients(recipients)
         elif event.aggregate_type == "project":
             if event.event_type == "project.vendor_removed":
@@ -891,8 +925,6 @@ class MessageDispatchService:
             else:
                 recipients.extend(self._resolve_pm_supervisor_recipients(event.aggregate_id))
             recipients = self._only_active_project_members(event.aggregate_id, recipients)
-            if event.event_type in _ADMIN_CC_PROJECT_EVENTS:
-                recipients.extend(self._resolve_admin_recipients())
             recipients = _unique_recipients(recipients)
         elif event.aggregate_type == "project_external_approval":
             approval = self.db.get(ProjectExternalApproval, event.aggregate_id)
@@ -903,10 +935,15 @@ class MessageDispatchService:
                 for recipient in self._resolve_user_id_recipient((event.payload or {}).get("previous_assignee_id")):
                     if all(r.employee_id != recipient.employee_id for r in recipients):
                         recipients.append(recipient)
-            # Every project_external_approval.* event resolves Admin - this
-            # is where doc #27's "Admin review-required push" falls out of,
-            # `submitted` included (Phase 1b).
-            recipients.extend(self._resolve_admin_recipients())
+            # The gate is personally theirs, even if they are an Admin.
+            keep.update(r.employee_id for r in recipients)
+            if event.event_type in _ADMIN_ACTION_EVENTS:
+                # Submitted for decision: only an Admin may decide a gate.
+                admins = self._resolve_admin_recipients()
+                for recipient in admins:
+                    if all(r.employee_id != recipient.employee_id for r in recipients):
+                        recipients.append(recipient)
+                keep.update(r.employee_id for r in admins)
         elif event.aggregate_type == "user":
             # U13: `user.created`/`user.offboarded` - single-recipient,
             # resolving straight to the affected user themselves (R13), not

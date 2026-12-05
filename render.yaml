@@ -55,6 +55,10 @@ services:
       # (WHATSAPP_TEMPLATES.md #11-#13).
       - key: WELCOME_WHATSAPP_ENABLED
         sync: false
+      # 5 PM IST urgent digest for Admins/Super Admins
+      # (WHATSAPP_TEMPLATES.md #14). Set true once Meta approves it.
+      - key: ADMIN_DAILY_DIGEST_ENABLED
+        sync: false
       - key: DOUBLETICK_API_KEY
         sync: false
       - key: DOUBLETICK_FROM_NUMBER
