@@ -80,6 +80,7 @@ export function Dashboard({ initialUser, onLogout }) {
       onTabChange={changeTab}
       onLogout={onLogout}
       onRefresh={refresh}
+      onAction={action}
       notice={notice}
       onClearNotice={() => setNotice(null)}
     >

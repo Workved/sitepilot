@@ -1,21 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, ChevronRight, CircleUserRound, Pencil, Search, UserPlus, UsersRound } from "lucide-react";
+import { ArrowDown, ArrowUp, Camera, Check, ChevronRight, CircleUserRound, Pencil, Search, UserPlus, UsersRound } from "lucide-react";
 import { Button, Pill } from "../../components/ui";
 import { projectsApi } from "../../api/projectsApi";
 import { usersApi } from "../../api/usersApi";
 import { useRoute } from "../../lib/route";
 import { cn } from "../../utils/cn";
 import { roles } from "../../utils/constants";
-import { initials } from "../../utils/format";
 import { AccountStatus, CreateUserModal, EditMyProfileModal } from "./components/UserModals";
+import { AvatarPicker } from "../profile/AvatarPicker";
+import { PersonAvatar } from "../profile/PersonAvatar";
 import { lastActiveLabel, PersonPanel } from "./components/PersonPanel";
 import { ATTENTION, attentionFor, filterPeople, ROLE_ORDER, sortPeople, STATUS_FILTERS, summaryLine } from "./teamHelpers";
 
 const managementRoles = new Set(["super_admin", "admin"]);
 const COLUMNS = "md:grid-cols-[minmax(0,1.6fr)_8.5rem_minmax(0,1fr)_8rem_8.5rem_1.25rem]";
 
-function Avatar({ name, large = false }) {
-  return <span className={`grid shrink-0 place-items-center bg-blue-50 font-medium text-blue-800 ${large ? "size-16 rounded-[18px] text-lg" : "size-9 rounded-[10px] text-xs"}`}>{initials(name)}</span>;
+function Avatar({ person, large = false }) {
+  return <PersonAvatar person={person} className={large ? "size-16 rounded-full text-lg" : "size-9 rounded-full text-xs"}/>;
 }
 
 function WhatsAppState({ person }) {
@@ -33,7 +34,7 @@ function PersonRow({ person, isSelf, selected, onOpen }) {
   return <button type="button" onClick={onOpen} aria-label={`Open ${person.name}`} aria-current={selected ? "true" : undefined}
     className={cn("grid w-full items-center gap-x-4 px-4 py-3 text-left transition-colors hover:bg-slate-50 md:px-5", COLUMNS, selected && "bg-slate-100", !person.active && "opacity-60")}>
     <span className="flex min-w-0 items-center gap-3">
-      <Avatar name={person.name}/>
+      <Avatar person={person}/>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-sm text-slate-950"><span className="truncate">{person.name}</span>{isSelf && <Pill tone="gray" className="shrink-0">You</Pill>}{flags.length > 0 && <span className="size-1.5 shrink-0 rounded-full bg-orange-500" title="Needs attention" aria-label="Needs attention"/>}</span>
         <span className="block truncate text-xs text-slate-500">{person.email}</span>
@@ -225,6 +226,7 @@ function MyProjects({ user, onOpenProject }) {
 
 function PersonalProfile({ data, user, action, onOpenProject }) {
   const [editing, setEditing] = useState(false);
+  const [picking, setPicking] = useState(false);
   const definition = (data.access_catalog || []).find(item => item.role === user.role) || { label: roles[user.role] || user.role, summary: "Role-based SiteOps access.", capabilities: [] };
   const profile = user.employee_profile || {};
   const details = [
@@ -237,7 +239,11 @@ function PersonalProfile({ data, user, action, onOpenProject }) {
 
   return <div className="grid gap-4">
     <header className="flex flex-wrap items-center gap-4">
-      <Avatar name={user.name} large/>
+      <button type="button" onClick={() => setPicking(true)} aria-label="Change profile picture" title="Change profile picture"
+        className="group relative shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">
+        <Avatar person={user} large/>
+        <span className="absolute -bottom-0.5 -right-0.5 grid size-6 place-items-center rounded-full border-2 border-white bg-slate-950 text-white transition group-hover:scale-110"><Camera size={12} aria-hidden="true"/></span>
+      </button>
       <div className="min-w-0 flex-1 basis-[12rem]">
         <h2 className="text-2xl font-light tracking-[-0.01em] text-slate-950">{user.name}</h2>
         <div className="mt-1.5 flex flex-wrap items-center gap-2"><Pill>{definition.label}</Pill><AccountStatus person={user}/></div>
@@ -273,6 +279,7 @@ function PersonalProfile({ data, user, action, onOpenProject }) {
       </section>
     </div>
     {editing && <EditMyProfileModal user={user} action={action} onClose={() => setEditing(false)}/>}
+    {picking && <AvatarPicker user={user} action={action} onClose={() => setPicking(false)}/>}
   </div>;
 }
 

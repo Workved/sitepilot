@@ -154,6 +154,7 @@ def membership_json(db: Session, item: V2ProjectMembership) -> dict:
         "employee_id": str(item.employee_id),
         "user_id": str(user.id) if user else None,
         "name": user.name if user else "Unknown employee",
+        "avatar": user.avatar if user else None,
         "email": user.email if user else None,
         "employee_code": employee.employee_code if employee else None,
         "designation": employee.designation if employee else None,

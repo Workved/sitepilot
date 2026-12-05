@@ -151,7 +151,7 @@ class SnagService:
 
         def person(user_id):
             user = users.get(user_id)
-            return {"id": str(user.id), "name": user.name, "role": user.role.value, "role_label": ROLE_LABELS.get(user.role.value, user.role.value)} if user else None
+            return {"id": str(user.id), "name": user.name, "avatar": user.avatar, "role": user.role.value, "role_label": ROLE_LABELS.get(user.role.value, user.role.value)} if user else None
 
         out = []
         for snag in snags:
@@ -216,7 +216,7 @@ class SnagService:
 
     def people(self) -> list[dict]:
         users = self.db.scalars(select(User).where(User.active.is_(True)).order_by(User.name)).all()
-        return [{"id": str(user.id), "name": user.name, "role": user.role.value, "role_label": ROLE_LABELS.get(user.role.value, user.role.value)} for user in users]
+        return [{"id": str(user.id), "name": user.name, "avatar": user.avatar, "role": user.role.value, "role_label": ROLE_LABELS.get(user.role.value, user.role.value)} for user in users]
 
     # ---- writes --------------------------------------------------------------
 

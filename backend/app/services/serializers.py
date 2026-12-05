@@ -13,6 +13,7 @@ def public_user(user: User, db: Session | None = None) -> dict:
         "email": user.email,
         "phone": user.phone,
         "role": user.role.value,
+        "avatar": user.avatar,
         "active": user.active,
         "activation_status": "offboarded" if not user.active else ("active" if user.activated_at else "setup_pending"),
         "activated_at": user.activated_at.isoformat() if user.activated_at else None,
