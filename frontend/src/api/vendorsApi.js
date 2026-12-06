@@ -4,4 +4,6 @@ export const vendorsApi = {
   create: (payload) => api("/api/vendors", { method: "POST", body: JSON.stringify(payload) }),
   update: (vendorId, payload) => api(`/api/vendors/${vendorId}`, { method: "PUT", body: JSON.stringify(payload) }),
   remove: (vendorId) => api(`/api/vendors/${vendorId}`, { method: "DELETE" }),
+  setAvatar: (vendorId, preset) => api(`/api/vendors/${vendorId}/avatar`, { method: "PUT", body: JSON.stringify({ preset }) }),
+  uploadPhoto: (vendorId, blob) => { const body = new FormData(); body.append("file", blob, "photo.jpg"); return api(`/api/vendors/${vendorId}/avatar/photo`, { method: "POST", body }); },
 };

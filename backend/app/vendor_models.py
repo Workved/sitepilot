@@ -52,6 +52,8 @@ class V2Vendor(Base):
     address: Mapped[str | None] = mapped_column(Text)
     gst_number: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
+    # Picture shown for the vendor - see app/services/avatars.py.
+    avatar: Mapped[str | None] = mapped_column(Text)
     # 'active' only means "not blacklisted" and is never shown; the one status
     # a person sets is 'blacklisted' (VendorBlacklistService), with a reason.
     status: Mapped[str] = mapped_column(Text, nullable=False, default="active")

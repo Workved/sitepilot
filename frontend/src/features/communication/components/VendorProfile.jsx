@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Ban, ChevronRight, FolderKanban, Mail, MapPin, MessageCircle, MoreHorizontal, Pencil, Phone, Plus, ShieldAlert, ShieldCheck, ShieldOff, UsersRound } from "lucide-react";
+import { ArrowLeft, Ban, Camera, ChevronRight, FolderKanban, Mail, MapPin, MessageCircle, MoreHorizontal, Pencil, Phone, Plus, ShieldAlert, ShieldCheck, ShieldOff, UsersRound } from "lucide-react";
 import { Button, ConfirmModal, Pill, Popover } from "../../../components/ui";
 import { StatStrip } from "../../../components/layout/PaneKit";
 import { cn } from "../../../utils/cn";
 import { initials } from "../../../utils/format";
+import { vendorsApi } from "../../../api/vendorsApi";
+import { AvatarPicker } from "../../profile/AvatarPicker";
+import { PersonAvatar } from "../../profile/PersonAvatar";
 import { ContactWorkSummary } from "./ContactWorkSummary";
 import { BlacklistBanner, BlacklistPill, canBlacklist, canUnblacklist, isBlocked } from "./VendorBlacklist";
 import { VendorWorkHistory } from "./VendorWorkHistory";
@@ -99,6 +102,13 @@ function MapToProjects({ unmappedProjects, mapToProjects }) {
   </div>;
 }
 
+// Vendors never sign in, so whoever can edit a vendor sets its picture (the
+// same roles the backend allows on PUT /api/vendors/{id}/avatar).
+export const canSetVendorPicture = user => ["super_admin", "admin", "project_manager"].includes(user?.role);
+
+// Tint of a vendor's initials tile: blacklisted, main or sub-vendor.
+export const vendorTone = (vendor, blocked) => blocked ? "bg-rose-50 text-rose-800" : vendor.engagement_type === "main" ? "bg-blue-50 text-blue-800" : "bg-emerald-50 text-emerald-800";
+
 function Fact({ icon: Icon, label, value, href }) {
   return <div className="flex items-start gap-3 py-2.5">
     <Icon size={16} className="mt-0.5 shrink-0 text-slate-400" aria-hidden="true"/>
@@ -113,8 +123,9 @@ export function VendorProfile({
   vendor, parentVendor, subVendors = [], contacts = [], projects = [], unmappedProjects = [], mapToProjects, categories = [],
   canManage, onBack, remove, edit, blacklist, unblacklist, addContact, addSubcontractor, selectVendor, user, saving = false,
   pastProjects = [], projectHistory = [], savePastProject, deletePastProject, contactProjects = [], contactTasks = [],
-  feedback = [], saveFeedback, deleteFeedback,
+  feedback = [], saveFeedback, deleteFeedback, canSetPicture = false, pictureAction,
 }) {
+  const [picking, setPicking] = useState(false);
   const rating = summarizeFeedback(feedback);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -150,11 +161,20 @@ export function VendorProfile({
 
   return <div className="grid gap-4" aria-label={`Vendor profile - ${vendor.name}`}>
     <Button variant="ghost" size="sm" className="-ml-2 w-fit" onClick={onBack}><ArrowLeft size={16}/> Vendors</Button>
+    {picking && <AvatarPicker owner={vendor} kind="vendor" title="Vendor picture" subtitle={`Shown next to ${vendor.name} across SiteOps.`}
+      savePreset={preset => vendorsApi.setAvatar(vendor.id, preset)} savePhoto={blob => vendorsApi.uploadPhoto(vendor.id, blob)}
+      action={pictureAction} onClose={() => setPicking(false)}/>}
 
     <header className="rounded-[20px] border border-line bg-white p-5 sm:p-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 items-start gap-4">
-          <span className={cn("grid size-16 shrink-0 place-items-center rounded-2xl text-xl font-medium", blocked ? "bg-rose-50 text-rose-800" : isMain ? "bg-blue-50 text-blue-800" : "bg-emerald-50 text-emerald-800")}>{initials(vendor.name)}</span>
+          {canSetPicture
+            ? <button type="button" onClick={() => setPicking(true)} aria-label="Change vendor picture" title="Change vendor picture"
+                className="group relative shrink-0 rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">
+                <PersonAvatar person={vendor} kind="vendor" className="size-16 rounded-2xl text-xl" tone={vendorTone(vendor, blocked)}/>
+                <span className="absolute -bottom-1 -right-1 grid size-6 place-items-center rounded-full border-2 border-white bg-slate-950 text-white transition group-hover:scale-110"><Camera size={12} aria-hidden="true"/></span>
+              </button>
+            : <PersonAvatar person={vendor} kind="vendor" className="size-16 rounded-2xl text-xl" tone={vendorTone(vendor, blocked)}/>}
           <div className="min-w-0">
             <h2 className="text-[26px] font-normal leading-tight tracking-[-0.02em] text-slate-950">{vendor.name}</h2>
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
@@ -213,7 +233,7 @@ export function VendorProfile({
           {subVendors.length
             ? <ul className="-my-1 grid gap-1">{subVendors.map(subVendor => <li key={subVendor.id}>
                 <button type="button" onClick={() => selectVendor(subVendor.id)} className="flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-slate-50">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-emerald-50 text-xs font-medium text-emerald-800">{initials(subVendor.name)}</span>
+                  <PersonAvatar person={subVendor} kind="vendor" className="size-9 rounded-[10px] text-xs" tone="bg-emerald-50 text-emerald-800"/>
                   <span className="min-w-0 flex-1"><span className="block truncate text-sm text-slate-950">{subVendor.name}</span><span className="block truncate text-xs text-slate-500">{(subVendor.categories || [subVendor.category]).filter(Boolean).join(", ")}</span></span>
                   <ChevronRight size={16} className="text-slate-400"/>
                 </button>

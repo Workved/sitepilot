@@ -8,8 +8,13 @@ import { PersonAvatar } from "./PersonAvatar";
 import { squarePhoto } from "./squarePhoto";
 
 // Pick a profile picture: upload a photo from this device, choose one of the
-// illustrated avatars, or remove it and go back to initials.
-export function AvatarPicker({ user, action, onClose }) {
+// illustrated avatars, or remove it and go back to initials. Defaults to the
+// signed-in person's own picture; staff pass `owner`, `kind="vendor"` and
+// their own `savePreset`/`savePhoto` to set a vendor's.
+const ownPicture = { savePreset: usersApi.setAvatar, savePhoto: usersApi.uploadPhoto };
+
+export function AvatarPicker({ user, owner = user, kind = "user", savePreset = ownPicture.savePreset, savePhoto = ownPicture.savePhoto,
+  title = "Profile picture", subtitle = "Shown next to your name across SiteOps.", action, onClose }) {
   const [choice, setChoice] = useState(null); // null = unchanged | {preset} | {blob, url} | {remove: true}
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -17,9 +22,9 @@ export function AvatarPicker({ user, action, onClose }) {
 
   useEffect(() => () => { if (choice?.url) URL.revokeObjectURL(choice.url); }, [choice]);
 
-  const current = user.avatar || "";
+  const current = owner.avatar || "";
   const selectedPreset = choice ? choice.preset : (current.startsWith("preset:") ? current.slice(7) : null);
-  const preview = choice?.url ? null : { ...user, avatar: choice?.remove ? null : choice?.preset ? `preset:${choice.preset}` : user.avatar };
+  const preview = choice?.url ? null : { ...owner, avatar: choice?.remove ? null : choice?.preset ? `preset:${choice.preset}` : owner.avatar };
   const canRemove = choice ? !choice.remove : Boolean(current);
 
   async function onFile(event) {
@@ -39,14 +44,14 @@ export function AvatarPicker({ user, action, onClose }) {
     if (!choice) return onClose();
     setSaving(true);
     const result = await action(
-      () => (choice.blob ? usersApi.uploadPhoto(choice.blob) : usersApi.setAvatar(choice.remove ? null : choice.preset)),
-      choice.remove ? "Profile picture removed" : "Profile picture updated",
+      () => (choice.blob ? savePhoto(choice.blob) : savePreset(choice.remove ? null : choice.preset)),
+      `${title} ${choice.remove ? "removed" : "updated"}`,
     );
     setSaving(false);
     if (result?.ok !== false) onClose();
   }
 
-  return <Modal title="Profile picture" subtitle="Shown next to your name across SiteOps." onClose={onClose} className="sm:max-w-lg"
+  return <Modal title={title} subtitle={subtitle} onClose={onClose} className="sm:max-w-lg"
     footer={<div className="flex items-center gap-2">
       {canRemove && <Button variant="ghost" className="!text-rose-700 hover:!bg-rose-50" onClick={() => { setError(""); setChoice({ remove: true }); }}><Trash2 size={15}/> Remove picture</Button>}
       <div className="ml-auto flex gap-2">
@@ -58,7 +63,7 @@ export function AvatarPicker({ user, action, onClose }) {
       <div className="flex flex-wrap items-center gap-4">
         {choice?.url
           ? <img src={choice.url} alt="Your new photo" className="size-24 shrink-0 rounded-full object-cover"/>
-          : <PersonAvatar person={preview} className="size-24 rounded-full text-2xl"/>}
+          : <PersonAvatar person={preview} kind={kind} className="size-24 rounded-full text-2xl"/>}
         <div className="grid min-w-0 flex-1 basis-[12rem] gap-2">
           <Button variant="secondary" className="w-fit" onClick={() => fileInput.current?.click()}><ImageUp size={16}/> Upload a photo</Button>
           <p className="text-xs leading-5 text-slate-500">A JPG, PNG or WebP from this device. It's cropped to a square around the centre.</p>

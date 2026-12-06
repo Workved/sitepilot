@@ -12,8 +12,13 @@
                   bucket at avatars/<user id>/<file>.
 - NULL            show initials.
 
-Photos are served by GET /api/avatars/<user id>/<file> without a login, so a
-plain <img> can show them. The file name is random and changes on every
+Vendors (who never sign in) have the same `avatar` column on
+siteops_v2.vendors, set for them by staff; their photos live at
+avatars/vendors/<vendor id>/<file>.
+
+Photos are served by GET /api/avatars/<user id>/<file> (and
+/api/avatars/vendors/<vendor id>/<file>) without a login, so a plain <img>
+can show them. The file name is random and changes on every
 upload, so it can't be guessed and can be cached forever.
 """
 
@@ -37,12 +42,17 @@ MAX_PIXELS = 40_000_000
 SIZE = 256
 
 
-def storage_key(user_id: uuid.UUID | str, file_name: str) -> str:
-    return f"avatars/{user_id}/{file_name}"
+USER = "avatars"
+VENDOR = "avatars/vendors"
 
 
-def uploaded_file(user) -> str | None:
-    value = user.avatar or ""
+def storage_key(owner_id: uuid.UUID | str, file_name: str, folder: str = USER) -> str:
+    return f"{folder}/{owner_id}/{file_name}"
+
+
+def uploaded_file(owner) -> str | None:
+    """`owner` is a User or a V2Vendor - anything with an `avatar`."""
+    value = owner.avatar or ""
     return value.removeprefix("upload:") if value.startswith("upload:") else None
 
 
@@ -77,22 +87,22 @@ def encode_photo(data: bytes) -> bytes:
         raise HTTPException(422, "That file isn't a photo we can use. Try a JPG, PNG or WebP image.") from exc
 
 
-def store_photo(user_id: uuid.UUID, data: bytes) -> str:
+def store_photo(owner_id: uuid.UUID, data: bytes, folder: str = USER) -> str:
     """Re-encode and store; returns the new file name."""
     encoded = encode_photo(data)
     file_name = f"{secrets.token_urlsafe(12)}.webp"
     try:
-        evidence_storage.write(storage_key(user_id, file_name), encoded, "image/webp")
+        evidence_storage.write(storage_key(owner_id, file_name, folder), encoded, "image/webp")
     except evidence_storage.EvidenceStorageError as exc:
         raise HTTPException(exc.status_code if exc.status_code >= 500 else 502, "The photo couldn't be saved. Try again in a moment.") from exc
     return file_name
 
 
-def forget_photo(user_id: uuid.UUID, file_name: str | None) -> None:
+def forget_photo(owner_id: uuid.UUID, file_name: str | None, folder: str = USER) -> None:
     """Best effort: an old photo left behind costs a few KB, never an error."""
     if not file_name:
         return
     try:
-        evidence_storage.delete(storage_key(user_id, file_name))
+        evidence_storage.delete(storage_key(owner_id, file_name, folder))
     except evidence_storage.EvidenceStorageError:
         pass
