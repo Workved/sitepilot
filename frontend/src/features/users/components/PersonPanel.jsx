@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Check, KeyRound, MessageCircle, MoreHorizontal, RotateCcw, Trash2, UserX, X } from "lucide-react";
+import { AlertTriangle, Camera, Check, KeyRound, MessageCircle, MoreHorizontal, RotateCcw, Trash2, UserX, X } from "lucide-react";
 import { usersApi } from "../../../api/usersApi";
 import { Button, Field, Input, Pill, Popover, Select } from "../../../components/ui";
 import { cn } from "../../../utils/cn";
 import { roles } from "../../../utils/constants";
 import { relativeAge } from "../../../utils/format";
+import { AvatarPicker } from "../../profile/AvatarPicker";
 import { PersonAvatar } from "../../profile/PersonAvatar";
 import { attentionFor } from "../teamHelpers";
 import { AccountStatus, LifecycleModal, roleDefinition, SuperAdminNote } from "./UserModals";
@@ -207,6 +208,7 @@ export function PersonPanel({ person, actor, catalog, manageableRoles, action, o
   const [tab, setTab] = useState("details");
   const [lifecycle, setLifecycle] = useState("");
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
   const isSelf = person.id === actor.id;
   const canManage = manageableRoles.includes(person.role) && !isSelf;
   const canDelete = actor.role === "super_admin" && !person.active && canManage;
@@ -215,10 +217,10 @@ export function PersonPanel({ person, actor, catalog, manageableRoles, action, o
   useEffect(() => {
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const onKey = event => { if (event.key === "Escape" && !lifecycle) onClose(); };
+    const onKey = event => { if (event.key === "Escape" && !lifecycle && !picking) onClose(); };
     document.addEventListener("keydown", onKey);
     return () => { document.body.style.overflow = previous; document.removeEventListener("keydown", onKey); };
-  }, [onClose, lifecycle]);
+  }, [onClose, lifecycle, picking]);
   useEffect(() => { setTab("details"); }, [person.id]);
 
   const menu = canManage ? [
@@ -246,7 +248,13 @@ export function PersonPanel({ person, actor, catalog, manageableRoles, action, o
     <aside role="dialog" aria-label={`Person - ${person.name}`} className="fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-white shadow-[-16px_0_50px_rgba(21,23,26,.14)] sm:w-[600px] sm:max-w-[92vw] sm:rounded-l-[26px]">
       <header className="border-b border-line px-5 pt-5 sm:px-6">
         <div className="flex items-start gap-3">
-          <PersonAvatar person={person} className="size-12 rounded-full text-base"/>
+          {isSelf
+            ? <button type="button" onClick={() => setPicking(true)} aria-label="Change profile picture" title="Change profile picture"
+                className="group relative shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2">
+                <PersonAvatar person={person} className="size-12 rounded-full text-base"/>
+                <span className="absolute -bottom-0.5 -right-0.5 grid size-5 place-items-center rounded-full border-2 border-white bg-slate-950 text-white transition group-hover:scale-110"><Camera size={10} aria-hidden="true"/></span>
+              </button>
+            : <PersonAvatar person={person} className="size-12 rounded-full text-base"/>}
           <div className="min-w-0 flex-1">
             <h2 className="flex flex-wrap items-center gap-2 text-xl font-light tracking-[-0.01em] text-slate-950">{person.name}{isSelf && <Pill tone="gray">You</Pill>}</h2>
             <p className="truncate text-sm text-slate-500">{person.email}</p>
@@ -275,6 +283,7 @@ export function PersonPanel({ person, actor, catalog, manageableRoles, action, o
         {tab === "history" && <HistoryTab person={person}/>}
       </div>
     </aside>
+    {picking && <AvatarPicker user={person} action={action} onClose={() => setPicking(false)}/>}
     {lifecycle && <LifecycleModal mode={lifecycle} person={person} onClose={() => setLifecycle("")} onConfirm={applyLifecycle} loading={lifecycleBusy}/>}
   </>, document.body);
 }
