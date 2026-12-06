@@ -44,6 +44,7 @@ def public_vendor(vendor: V2Vendor) -> dict:
         "phone": vendor.phone,
         "whatsapp": vendor.whatsapp,
         "notes": vendor.notes,
+        "avatar": vendor.avatar,
         "status": vendor.status,
         "engagement_type": vendor.engagement_type,
         "parent_vendor_id": str(vendor.parent_vendor_id) if vendor.parent_vendor_id else None,

@@ -11,7 +11,7 @@ import { paginationItems } from "../../utils/pagination";
 
 const emptyHub = { vendor_feedback: [], vendors: [], contacts: [], categories: [], projects: [], project_vendors: [], relationships: [], past_projects: [], project_history: [], contact_projects: [], contact_tasks: [] };
 import { CompanyModal, ProfileModal, VENDOR_COLUMNS, VendorRow } from "./components/CommunicationDirectory";
-import { VendorProfile } from "./components/VendorProfile";
+import { VendorProfile, canSetVendorPicture } from "./components/VendorProfile";
 import { BlacklistModal, canBlacklist, canUnblacklist, isBlocked } from "./components/VendorBlacklist";
 import { VendorCategoryManager, canManageCategories } from "./components/VendorCategoryManager";
 
@@ -264,7 +264,8 @@ export function CommunicationHubPage({ user, action }) {
       feedback={feedbackByVendor[selectedVendor.id] || []}
       saveFeedback={(projectId, feedbackId, payload) => saveFeedback(selectedVendor.id, projectId, feedbackId, payload)}
       deleteFeedback={deleteFeedback}
-      contactProjects={hub.contact_projects} contactTasks={hub.contact_tasks}/>;
+      contactProjects={hub.contact_projects} contactTasks={hub.contact_tasks}
+      canSetPicture={canSetVendorPicture(user)} pictureAction={(fn, message) => perform(fn, message, { inPanel: true })}/>;
 
   const SortButton = ({ column, label, className }) => {
     const active = sort.key === column;

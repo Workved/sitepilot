@@ -30,6 +30,7 @@ describe("PersonAvatar", () => {
     expect(avatarSrc({ id: "u1", avatar: "upload:abc.webp" })).toMatch(/\/api\/avatars\/u1\/abc\.webp$/);
     expect(avatarSrc({ id: "membership-9", user_id: "u1", avatar: "upload:abc.webp" })).toMatch(/\/api\/avatars\/u1\/abc\.webp$/);
     expect(avatarSrc({ id: "u1", avatar: "preset:unknown" })).toBeNull();
+    expect(avatarSrc({ id: "v1", avatar: "upload:abc.webp" }, "vendor")).toMatch(/\/api\/avatars\/vendors\/v1\/abc\.webp$/);
   });
 
   it("falls back to initials if the photo fails to load", () => {
@@ -74,5 +75,18 @@ describe("AvatarPicker", () => {
     fireEvent.click(screen.getByRole("button", { name: /Remove picture/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(usersApi.setAvatar).toHaveBeenCalledWith(null));
+  });
+
+  it("sets a vendor's picture through the save functions it is given", async () => {
+    const savePreset = vi.fn();
+    const onClose = vi.fn();
+    render(<AvatarPicker owner={{ id: "v1", name: "Sharma Electricals", avatar: null }} kind="vendor" title="Vendor picture" savePreset={savePreset} action={action} onClose={onClose}/>);
+    expect(screen.getByRole("dialog", { name: "Vendor picture" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Owl" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(savePreset).toHaveBeenCalledWith("owl");
+    expect(usersApi.setAvatar).not.toHaveBeenCalled();
+    expect(action).toHaveBeenCalledWith(expect.any(Function), "Vendor picture updated");
   });
 });

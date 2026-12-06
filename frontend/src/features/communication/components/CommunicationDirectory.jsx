@@ -3,7 +3,9 @@ import { Building2, MessageCircle, MoreVertical, Phone, ShieldCheck, Star, UserR
 import { Modal, Popover } from "../../../components/ui";
 import { cn } from "../../../utils/cn";
 import { CategorySelector } from "./CategorySelector";
+import { PersonAvatar } from "../../profile/PersonAvatar";
 import { BlacklistPill } from "./VendorBlacklist";
+import { vendorTone } from "./VendorProfile";
 
 const cleanPhone = (value = "") => value.replace(/[^\d+]/g, "");
 const inputClass = "min-h-12 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10";
@@ -50,7 +52,7 @@ export function VendorRow({ vendor, primary, projectCount, rating, selected, nes
     className={cn("grid cursor-pointer items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-slate-50 md:px-5", VENDOR_COLUMNS, selected && "bg-blue-50/50")}>
     <div className={cn("flex min-w-0 items-center gap-3", nested && "md:pl-8")}>
       {nested && <span className="hidden h-5 w-3 shrink-0 rounded-bl-md border-b border-l border-slate-300 md:-ml-5 md:mr-0 md:block" aria-hidden="true"/>}
-      <span className={cn("grid size-9 shrink-0 place-items-center rounded-[10px] text-xs font-medium", vendor.blacklisted ? "bg-rose-50 text-rose-800" : isMain ? "bg-blue-50 text-blue-800" : "bg-emerald-50 text-emerald-800")}>{vendor.name.slice(0, 2).toUpperCase()}</span>
+      <PersonAvatar person={vendor} kind="vendor" className="size-9 rounded-[10px] text-xs" tone={vendorTone(vendor, vendor.blacklisted)}/>
       <div className="min-w-0">
         <h3 className="truncate text-sm text-slate-950">{vendor.name}</h3>
         <p className="truncate text-xs text-slate-500">{isMain ? "Main vendor" : `Sub-vendor${parentName ? ` of ${parentName}` : ""}`}</p>
