@@ -1,11 +1,12 @@
-import { ChevronDown, LogOut, MoreHorizontal, RefreshCw, Search, UserRoundCog } from "lucide-react";
+import { Camera, ChevronDown, LogOut, MoreHorizontal, RefreshCw, Search, UserRoundCog } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { roles } from "../../utils/constants";
-import { initials } from "../../utils/format";
 import { getTabDefinition } from "../../config/tabs";
 import { Alert, IconButton, LAYER, Tooltip } from "../ui";
 import { BrandMark } from "./BrandMark";
+import { AvatarPicker } from "../../features/profile/AvatarPicker";
+import { PersonAvatar } from "../../features/profile/PersonAvatar";
 
 export function tabHelp(tab) {
   return getTabDefinition(tab)?.help || "Workspace";
@@ -102,8 +103,9 @@ function ModuleSearch({ tabs, onTabChange }) {
   </div>;
 }
 
-function UserMenu({ user, onLogout }) {
+function UserMenu({ user, onLogout, onAction }) {
   const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
     function onDown(event) { if (ref.current && !ref.current.contains(event.target)) setOpen(false); }
@@ -112,26 +114,31 @@ function UserMenu({ user, onLogout }) {
   }, []);
   return <div ref={ref} className="relative">
     <button type="button" onClick={() => setOpen(value => !value)} aria-expanded={open} aria-haspopup="true" aria-label={`Account: ${user.name}`} className="flex h-11 items-center gap-2.5 rounded-xl border border-slate-200 bg-white pl-1 pr-2 text-left transition hover:border-slate-300 sm:pr-2.5">
-      <span className="grid size-9 place-items-center rounded-[10px] bg-blue-100 text-[13px] font-medium text-blue-800">{initials(user.name)}</span>
+      <PersonAvatar person={user} className="size-9 rounded-full text-[13px]" tone="bg-blue-100 text-blue-800"/>
       <span className="hidden min-w-0 leading-tight sm:block"><span className="block max-w-40 truncate text-[13px] font-medium text-slate-950">{user.name}</span><span className="block max-w-40 truncate text-xs text-slate-500">{roles[user.role] || user.role}</span></span>
       <ChevronDown aria-hidden="true" size={16} className="text-slate-500" />
     </button>
     {open && <div className="absolute right-0 top-[calc(100%+6px)] z-40 w-64 rounded-2xl border border-line bg-white p-1.5 shadow-[0_18px_50px_rgba(21,23,26,.12)]">
-      <div className="px-3 py-2.5"><p className="truncate text-sm font-medium text-slate-950">{user.name}</p><p className="truncate text-xs text-slate-500">{user.email}</p></div>
+      <div className="flex items-center gap-3 px-3 py-2.5">
+        <PersonAvatar person={user} className="size-10 rounded-full text-sm" tone="bg-blue-100 text-blue-800"/>
+        <div className="min-w-0"><p className="truncate text-sm font-medium text-slate-950">{user.name}</p><p className="truncate text-xs text-slate-500">{user.email}</p></div>
+      </div>
       <div className="my-1 h-px bg-line" />
+      {onAction && <button type="button" onClick={() => { setOpen(false); setPicking(true); }} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-100 hover:text-slate-950"><Camera aria-hidden="true" size={17} />Change profile picture</button>}
       <button type="button" onClick={onLogout} className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm text-slate-700 hover:bg-slate-100 hover:text-slate-950"><LogOut aria-hidden="true" size={17} />Log out</button>
     </div>}
+    {picking && <AvatarPicker user={user} action={onAction} onClose={() => setPicking(false)}/>}
   </div>;
 }
 
-function TopBar({ title, tabs, onTabChange, user, onLogout, onRefresh }) {
+function TopBar({ title, tabs, onTabChange, user, onLogout, onRefresh, onAction }) {
   return <header className="sticky top-0 z-30 flex min-h-[76px] items-center gap-3 border-b border-line bg-white/90 px-4 backdrop-blur-xl sm:gap-4 sm:px-6 lg:px-7">
     <div className="grid size-10 shrink-0 place-items-center lg:hidden"><BrandMark className="size-8" /></div>
     <h1 className="min-w-0 shrink truncate text-2xl font-normal tracking-[-0.02em] text-slate-950 sm:text-[30px]">{title}</h1>
     <div className="hidden min-w-0 flex-1 justify-center md:flex"><ModuleSearch tabs={tabs} onTabChange={onTabChange} /></div>
     <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-0">
       <IconButton variant="secondary" aria-label="Refresh workspace" onClick={onRefresh}><RefreshCw size={18} strokeWidth={1.75} /></IconButton>
-      <UserMenu user={user} onLogout={onLogout} />
+      <UserMenu user={user} onLogout={onLogout} onAction={onAction} />
     </div>
   </header>;
 }
@@ -209,13 +216,13 @@ function NoticeToast({ notice, onDismiss }) {
   );
 }
 
-export function AppLayout({ user, tabs, activeTab, onTabChange, onLogout, onRefresh, notice, onClearNotice, children }) {
+export function AppLayout({ user, tabs, activeTab, onTabChange, onLogout, onRefresh, onAction, notice, onClearNotice, children }) {
   const activeLabel = tabs.find(([key]) => key === activeTab)?.[1] || "Workspace";
   return <div className="flex min-h-dvh min-w-0 bg-canvas text-slate-950 lg:p-3">
     <div className="flex min-h-[calc(100dvh-1.5rem)] min-w-0 flex-1 bg-white lg:overflow-clip lg:rounded-[28px] lg:border lg:border-slate-200">
       <DesktopRail tabs={tabs} activeTab={activeTab} onTabChange={onTabChange} onLogout={onLogout} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar title={activeLabel} tabs={tabs} onTabChange={onTabChange} user={user} onLogout={onLogout} onRefresh={onRefresh} />
+        <TopBar title={activeLabel} tabs={tabs} onTabChange={onTabChange} user={user} onLogout={onLogout} onRefresh={onRefresh} onAction={onAction} />
         <main className={`min-w-0 max-w-full flex-1 overflow-x-hidden bg-[#fbfbfc] px-3 pb-28 pt-4 sm:px-5 sm:pt-5 lg:px-7 lg:pb-8 lg:pt-6 tab-${activeTab}`}>
           {children}
         </main>

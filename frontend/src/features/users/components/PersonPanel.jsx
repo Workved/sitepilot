@@ -5,7 +5,8 @@ import { usersApi } from "../../../api/usersApi";
 import { Button, Field, Input, Pill, Popover, Select } from "../../../components/ui";
 import { cn } from "../../../utils/cn";
 import { roles } from "../../../utils/constants";
-import { initials, relativeAge } from "../../../utils/format";
+import { relativeAge } from "../../../utils/format";
+import { PersonAvatar } from "../../profile/PersonAvatar";
 import { attentionFor } from "../teamHelpers";
 import { AccountStatus, LifecycleModal, roleDefinition, SuperAdminNote } from "./UserModals";
 
@@ -245,7 +246,7 @@ export function PersonPanel({ person, actor, catalog, manageableRoles, action, o
     <aside role="dialog" aria-label={`Person - ${person.name}`} className="fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-white shadow-[-16px_0_50px_rgba(21,23,26,.14)] sm:w-[600px] sm:max-w-[92vw] sm:rounded-l-[26px]">
       <header className="border-b border-line px-5 pt-5 sm:px-6">
         <div className="flex items-start gap-3">
-          <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-blue-50 text-base font-medium text-blue-800">{initials(person.name)}</span>
+          <PersonAvatar person={person} className="size-12 rounded-full text-base"/>
           <div className="min-w-0 flex-1">
             <h2 className="flex flex-wrap items-center gap-2 text-xl font-light tracking-[-0.01em] text-slate-950">{person.name}{isSelf && <Pill tone="gray">You</Pill>}</h2>
             <p className="truncate text-sm text-slate-500">{person.email}</p>

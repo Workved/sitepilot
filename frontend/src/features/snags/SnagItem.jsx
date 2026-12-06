@@ -3,7 +3,7 @@ import { Check, ChevronDown, Download, Flag, MapPin, Paperclip, Trash2, X } from
 import { snagsApi } from "../../api/snagsApi";
 import { Button, ConfirmModal, Popover } from "../../components/ui";
 import { cn } from "../../utils/cn";
-import { initials } from "../../utils/format";
+import { PersonAvatar } from "../profile/PersonAvatar";
 import { dueLabel, dueState } from "./snagHelpers";
 
 // People are the same for every snag on the page: fetch once.
@@ -26,7 +26,7 @@ function triggerDownload({ blob, filename }) {
 }
 
 function Avatar({ person, size = "size-6" }) {
-  return <span className={cn("grid shrink-0 place-items-center rounded-full bg-blue-50 text-[10px] font-medium text-blue-800", size)} aria-hidden="true">{initials(person.name)}</span>;
+  return <PersonAvatar person={person} className={cn("rounded-full text-[10px]", size)}/>;
 }
 
 // Search everyone in SiteOps by name; shows each person's role.

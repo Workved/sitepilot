@@ -2,6 +2,7 @@ import { useState } from "react";
 import { projectsApi } from "../../../api/projectsApi";
 import { Button, Field, Input, Modal, Select } from "../../../components/ui";
 import { initials } from "../../../utils/format";
+import { PersonAvatar } from "../../profile/PersonAvatar";
 import { PaneHeader } from "../../../components/layout/PaneKit";
 import { PendingRoleChangesPanel } from "./PendingRoleChangesPanel";
 import { ProjectTeamReplaceModal } from "./ProjectTeamReplaceModal";
@@ -179,7 +180,7 @@ export function ProjectTeamPane({ project, references, user, onChanged }) {
       </div>
       <ul className="divide-y divide-slate-100">
         {members.map(item => <li key={item.id} className="flex items-center gap-3 px-5 py-3">
-          <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-slate-100 text-xs font-medium text-slate-700">{initials(item.name)}</span>
+          <PersonAvatar person={item} className="size-9 rounded-full text-xs" tone="bg-slate-100 text-slate-700"/>
           <div className="min-w-0 flex-1">
             <strong className="block truncate text-sm font-normal text-slate-950">{item.name}</strong>
             <span className="block truncate text-xs text-slate-500">{item.designation || item.employee_code}</span>
