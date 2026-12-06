@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Boxes, Check, Info, PackageOpen, Search, X } from "lucide-react";
+import { Boxes, Check, PackageOpen, Search, X } from "lucide-react";
 
 export function CategorySelector({ categories = [], selected = [], onChange, error }) {
   const [query, setQuery] = useState("");

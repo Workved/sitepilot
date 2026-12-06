@@ -4,7 +4,7 @@ import {
   RotateCcw, Search, ShieldAlert, ShieldQuestion, X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { projectsApi } from "../../../api/projectsApi";
+import {  } from "../../../api/projectsApi";
 import { taskExecutionApi } from "../../../api/taskExecutionApi";
 import { Button, EmptyState, LoadingSpinner, Pill } from "../../../components/ui";
 import { formatDateShort } from "../../../utils/format";

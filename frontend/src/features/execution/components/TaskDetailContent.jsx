@@ -557,7 +557,7 @@ function OverviewPane({ onEdit, task, detail, project, candidates, externalAppro
 
 // --- Action Forms: everything editable. ---
 
-function ActionFormsPane({ projectId, project, task, detail, user, roles, candidates, autoOpenBlockerDelay, forwardTargets, showCancel, blocker, earlyStart, transitioning, onTransition, setEarlyStartOpen, refreshAll, downloadEvidence, isTerminal, targets, change }) {
+function ActionFormsPane({ projectId, project, detail, user, roles, candidates, autoOpenBlockerDelay, forwardTargets, showCancel, blocker, earlyStart, transitioning, onTransition, setEarlyStartOpen, refreshAll, downloadEvidence, isTerminal, targets, change }) {
   const schedule = <TaskScheduleCard projectId={projectId} detail={detail} user={user} roles={roles} targets={targets} change={change} onChanged={refreshAll}/>;
   if (isTerminal) {
     return <div className="grid gap-4">

@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, ChevronDown, ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ShieldAlert } from "lucide-react";
 import { Pill } from "../../../components/ui";
 import { gateDueDateText } from "./templateAuthoringOptions";
 
