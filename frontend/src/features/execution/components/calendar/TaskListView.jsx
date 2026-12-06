@@ -80,7 +80,7 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
             <th className="w-52 px-3 py-2.5 font-normal">Plan</th>
             <th className="w-16 px-3 py-2.5 text-right font-normal">Days</th>
             <th className="w-40 px-3 py-2.5 font-normal">Waits on</th>
-            <th className="w-44 px-3 py-2.5 font-normal">Vendor</th>
+            <th className="w-44 px-3 py-2.5 font-normal">Vendors</th>
             <th className="w-32 px-3 py-2.5"><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
@@ -142,7 +142,7 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
                 </td>
                 <td className="px-3 py-2.5 text-[13px]">
                   {mayAssignVendor && !finished
-                    ? <button type="button" onClick={event => { event.stopPropagation(); setVendorFor(task); }} aria-label={task.vendor_name ? `Change vendor for ${task.original_code}` : `Assign a vendor to ${task.original_code}`}
+                    ? <button type="button" onClick={event => { event.stopPropagation(); setVendorFor(task); }} aria-label={task.vendor_name ? `Change vendors for ${task.original_code}` : `Assign a vendor to ${task.original_code}`}
                         className={`-mx-2 flex max-w-full items-center gap-1 truncate rounded-lg px-2 py-1 text-left hover:bg-white hover:ring-1 hover:ring-slate-300 ${task.vendor_name ? "text-slate-800" : "text-blue-700"}`}>
                         {task.vendor_name ? <span className="truncate">{task.vendor_name}</span> : <><Plus size={13} aria-hidden="true"/> Assign</>}
                       </button>
@@ -168,7 +168,7 @@ export function TaskListView({ projectId, tasks, project, user, today, onOpenTas
     {editing && <ChangeDatesModal projectId={projectId} task={editing.task} preset={editing.preset} onClose={() => setEditing(null)} onSaved={afterSave}/>}
     {editingTask && <EditTaskModal projectId={projectId} task={editingTask} onClose={() => setEditingTask(null)}
       onSaved={async () => { setNotice(`${editingTask.original_code} was updated.`); setEditingTask(null); await onChanged?.(); }}/>}
-    {vendorFor && <Modal title={`Vendor for ${vendorFor.original_code}`} subtitle={vendorFor.title} onClose={() => { setVendorFor(null); onChanged?.(); }}>
+    {vendorFor && <Modal title={`Vendors for ${vendorFor.original_code}`} subtitle={vendorFor.title} onClose={() => { setVendorFor(null); onChanged?.(); }}>
       <TaskVendorDelegationForm projectId={projectId} task={vendorFor} user={user} roles={roles} onChanged={() => {}}/>
     </Modal>}
     {removing && <RemoveTaskModal projectId={projectId} task={removing} waiting={(waitingOn.get(removing.id) || []).filter(item => !FINISHED.includes(item.lifecycle_status))} onClose={() => setRemoving(null)} onRemoved={afterRemove}/>}

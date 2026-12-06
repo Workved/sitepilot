@@ -166,12 +166,17 @@ def list_project_tasks(
         predecessors_by_task.setdefault(successor_id, []).append(predecessor_id)
     from app.vendor_models import TaskVendorAssignment, V2Vendor
 
-    vendor_by_task = dict(db.execute(
+    # A task can have several vendors: their names, in assignment order.
+    vendor_names_by_task: dict[uuid.UUID, list[str]] = {}
+    for task_id, vendor_name in db.execute(
         select(TaskVendorAssignment.task_id, V2Vendor.name)
         .join(V2Vendor, V2Vendor.id == TaskVendorAssignment.vendor_id)
         .where(TaskVendorAssignment.project_id == project.id, TaskVendorAssignment.ends_at.is_(None),
                TaskVendorAssignment.status != "declined")
-    ).all())
+        .order_by(TaskVendorAssignment.created_at)
+    ).all():
+        vendor_names_by_task.setdefault(task_id, []).append(vendor_name)
+    vendor_by_task = {task_id: ", ".join(names) for task_id, names in vendor_names_by_task.items()}
 
     project_readiness = TaskReadinessService(db).for_project(project.id)
     # A project fact, not a per-task one (R10), but the response is a JSON
@@ -225,6 +230,7 @@ def list_project_tasks(
             subtasks_done=subtasks_by_task.get(task.id, (0, 0))[0],
             subtasks_total=subtasks_by_task.get(task.id, (0, 0))[1],
             vendor_name=vendor_by_task.get(task.id),
+            vendor_names=vendor_names_by_task.get(task.id, []),
             created_at=task.created_at,
             updated_at=task.updated_at,
         )

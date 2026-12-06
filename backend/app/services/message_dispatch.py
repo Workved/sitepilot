@@ -235,7 +235,9 @@ _SUPPORT_ASSIGNMENT_EMPLOYEE_KEYS: dict[str, tuple[str, ...]] = {
 # (`project.activated` / their own `project.vendor_mapped`), their task
 # assignment (`task.vendor_assigned`), and one reminder the day before the
 # task (`task.prestart_warning`, see `_REMINDER_AUDIENCES`) - plus the notice
-# when they are removed. No daily checks, delays or team news.
+# when they are removed. No daily checks, delays or team news. A task's
+# messages reach only the vendor(s) assigned to that task (a task can have
+# several), never the project's other vendors.
 
 # U1: the three `project`-aggregate event types (not emitted until later
 # units - see this unit's own plan note) whose audience is "every active
@@ -489,29 +491,28 @@ class MessageDispatchService:
         "Active" here mirrors `vendor_acknowledgement.py`'s
         `RESOLVED_ASSIGNMENT_STATUSES` framing in reverse: a
         `TaskVendorAssignment` is still "the vendor is involved" as long as
-        it hasn't been explicitly `declined` - `pending_ack` (not yet
-        responded) and `acknowledged` (accepted) both count. When more than
-        one non-declined assignment exists on the same task (e.g. a re-
-        delegation), the most recently created one wins.
+        it hasn't been explicitly `declined` or ended - `pending_ack` (not
+        yet responded) and `acknowledged` (accepted) both count.
 
-        Returns the assignment's point person and the vendor's primary
-        contact (see `_vendor_task_recipients`), or `[]` (not an error) when
-        the task has no active vendor assignment - "vendor not involved" is
-        the normal case for most tasks, per the doc's "if involved"
-        language."""
-        assignment = self.db.scalar(
+        A task can have several vendors: every one with a live assignment
+        on THIS task is reached (each assignment's point person and its
+        vendor's primary contact, see `_vendor_task_recipients`), and no
+        other vendor on the project ever is. Returns `[]` (not an error)
+        when the task has no active vendor assignment - "vendor not
+        involved" is the normal case for most tasks."""
+        assignments = self.db.scalars(
             select(TaskVendorAssignment)
             .where(
                 TaskVendorAssignment.task_id == task.id,
                 TaskVendorAssignment.status != "declined",
                 TaskVendorAssignment.ends_at.is_(None),
             )
-            .order_by(TaskVendorAssignment.created_at.desc())
-            .limit(1)
-        )
-        if assignment is None:
-            return []
-        return self._vendor_task_recipients(assignment.vendor_id, assignment.contact_id)
+            .order_by(TaskVendorAssignment.created_at)
+        ).all()
+        recipients: list[Recipient] = []
+        for assignment in assignments:
+            recipients.extend(self._vendor_task_recipients(assignment.vendor_id, assignment.contact_id))
+        return _unique_recipients(recipients)
 
     def _resolve_admin_recipients(self) -> list[Recipient]:
         """All active users with `role in (admin, super_admin)`. Deliberately

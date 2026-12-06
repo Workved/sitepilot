@@ -65,6 +65,10 @@ const LEGEND = [
 
 const STAT_DOTS = { total: "bg-slate-400", ready: "bg-emerald-500", in_progress: "bg-blue-600", needs_review: "bg-violet-500", completed: "bg-emerald-600", delayed: "bg-orange-500", blocked: "bg-rose-600" };
 
+// The task's vendors: `vendor_names`, or the single `vendor_name` older
+// responses carry.
+const taskVendorNames = task => task.vendor_names?.length ? task.vendor_names : (task.vendor_name ? [task.vendor_name] : []);
+
 export function ExecutionCalendarView({ projectId, user }) {
   const [view, setView] = useState(rememberedView);
   const [tasks, setTasks] = useState([]);
@@ -123,7 +127,8 @@ export function ExecutionCalendarView({ projectId, user }) {
 
   const counts = useMemo(() => executionCounts(tasks), [tasks]);
   const phases = useMemo(() => [...new Set(tasks.map(task => task.phase).filter(Boolean))], [tasks]);
-  const vendors = useMemo(() => [...new Set(tasks.map(task => task.vendor_name).filter(Boolean))].sort(), [tasks]);
+  // A task can have several vendors; each is its own filter option.
+  const vendors = useMemo(() => [...new Set(tasks.flatMap(taskVendorNames))].sort(), [tasks]);
   const term = search.trim().toLowerCase();
   const targetedTaskIds = new Set(targets.filter(target => target.status === "active" && target.task_id).map(target => target.task_id));
   const summary = targetSummary(targets, today);
@@ -132,7 +137,7 @@ export function ExecutionCalendarView({ projectId, user }) {
     if (!matchesStatusBucket(task, statusFilter)) return false;
     if (phaseFilter !== "all" && task.phase !== phaseFilter) return false;
     if (!matchesTaskType(task, typeFilter)) return false;
-    if (vendorFilter !== "all" && task.vendor_name !== vendorFilter) return false;
+    if (vendorFilter !== "all" && !taskVendorNames(task).includes(vendorFilter)) return false;
     if (!term) return true;
     return [task.original_code, task.title, task.category, task.phase, task.vendor_name].some(value => value && value.toLowerCase().includes(term));
   });

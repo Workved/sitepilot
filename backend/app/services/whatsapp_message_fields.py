@@ -118,7 +118,7 @@ def _date_range(start: object, end: object) -> str | None:
 
 def _task_assignees(db: Session, task: Task) -> str:
     """Who is doing the task: its support-assigned employees, else its
-    vendor, else "Not assigned"."""
+    vendor(s), else "Not assigned"."""
     names = list(db.scalars(
         select(User.name)
         .join(EmployeeProfile, EmployeeProfile.user_id == User.id)
@@ -128,7 +128,7 @@ def _task_assignees(db: Session, task: Task) -> str:
     ).all())
     if names:
         return ", ".join(names)
-    vendor_name = db.scalar(
+    vendor_names = list(db.scalars(
         select(V2Vendor.name)
         .join(TaskVendorAssignment, TaskVendorAssignment.vendor_id == V2Vendor.id)
         .where(
@@ -136,9 +136,9 @@ def _task_assignees(db: Session, task: Task) -> str:
             TaskVendorAssignment.ends_at.is_(None),
             TaskVendorAssignment.status != "declined",
         )
-        .limit(1)
-    )
-    return vendor_name or NOT_ASSIGNED
+        .order_by(TaskVendorAssignment.created_at)
+    ).all())
+    return ", ".join(vendor_names) or NOT_ASSIGNED
 
 
 def _weekly_counts(db: Session, project_id: uuid.UUID, now: datetime) -> dict:
