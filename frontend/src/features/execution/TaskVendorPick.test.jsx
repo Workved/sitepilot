@@ -9,7 +9,7 @@ vi.mock("../../api/vendorAssignmentApi", () => ({ vendorAssignmentApi: {
 vi.mock("./components/VendorAcknowledgementForm", () => ({ VendorAcknowledgementForm: () => null }));
 
 // Five flooring vendors (and one electrician) on the project; the flooring
-// task on 10 December goes to one of them.
+// task on 10 December goes to one or more of them.
 const floorers = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"].map((name, i) => ({
   vendor_id: `f${i}`, vendor_name: `${name} Floors`, capability_categories: ["Flooring"],
   contacts: [{ id: `c${i}`, name: `${name} owner`, phone: `90000000${i}`, is_primary: true, attachments: [] }],
@@ -25,12 +25,12 @@ beforeEach(() => {
   vendorAssignmentApi.delegateTask.mockResolvedValue({});
 });
 
-describe("picking one vendor for a task", () => {
+describe("picking the vendors for a task", () => {
   it("lists only the task's trade and assigns the one picked", async () => {
     const onChanged = vi.fn();
     render(<TaskVendorDelegationForm projectId="p1" task={task} user={supervisor} roles={["site_supervisor"]} onChanged={onChanged}/>);
     expect(await screen.findByText(/reminder the day before \(10 Dec\)/)).toBeInTheDocument();
-    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(5);
     expect(screen.queryByLabelText("Spark Electric")).toBeNull();
     expect(screen.getByText(/1 other vendor on this project doesn't do Flooring/)).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Gamma Floors"));
@@ -39,16 +39,37 @@ describe("picking one vendor for a task", () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
-  it("swaps the vendor in one step", async () => {
+  it("assigns several vendors at once", async () => {
+    render(<TaskVendorDelegationForm projectId="p1" task={task} user={supervisor} roles={["site_supervisor"]} onChanged={vi.fn()}/>);
+    fireEvent.click(await screen.findByLabelText("Alpha Floors"));
+    fireEvent.click(screen.getByLabelText("Delta Floors"));
+    // The point person is set per vendor on its card once there are several.
+    expect(screen.queryByLabelText(/Point person/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Assign 2 vendors" }));
+    await waitFor(() => expect(vendorAssignmentApi.delegateTask).toHaveBeenCalledTimes(2));
+    expect(vendorAssignmentApi.delegateTask).toHaveBeenCalledWith("p1", "t9", { vendor_id: "f0", contact_id: null });
+    expect(vendorAssignmentApi.delegateTask).toHaveBeenCalledWith("p1", "t9", { vendor_id: "f3", contact_id: null });
+  });
+
+  it("adds another vendor alongside the current one, without replacing it", async () => {
     vendorAssignmentApi.listTaskVendorAssignments.mockResolvedValue([{ id: "a1", vendor_id: "f0", vendor_name: "Alpha Floors", status: "pending_ack", ends_at: null, acknowledgements: [] }]);
     render(<TaskVendorDelegationForm projectId="p1" task={task} user={{ role: "admin" }} roles={[]} onChanged={vi.fn()}/>);
-    fireEvent.click(await screen.findByRole("button", { name: /Change vendor/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Add vendor/ }));
     // The current vendor isn't offered again.
-    expect(screen.getAllByRole("radio")).toHaveLength(4);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(4);
     fireEvent.click(screen.getByLabelText("Delta Floors"));
-    expect(screen.getByText(/Alpha Floors will be taken off this task/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Replace vendor" }));
-    await waitFor(() => expect(vendorAssignmentApi.delegateTask).toHaveBeenCalledWith("p1", "t9", { vendor_id: "f3", contact_id: null, replace: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Assign vendor" }));
+    await waitFor(() => expect(vendorAssignmentApi.delegateTask).toHaveBeenCalledWith("p1", "t9", { vendor_id: "f3", contact_id: null }));
+  });
+
+  it("keeps the ones that failed selected and says why", async () => {
+    vendorAssignmentApi.delegateTask.mockImplementation((_p, _t, body) => body.vendor_id === "f1" ? Promise.reject(new Error("Blacklisted.")) : Promise.resolve({}));
+    render(<TaskVendorDelegationForm projectId="p1" task={task} user={supervisor} roles={["site_supervisor"]} onChanged={vi.fn()}/>);
+    fireEvent.click(await screen.findByLabelText("Alpha Floors"));
+    fireEvent.click(screen.getByLabelText("Beta Floors"));
+    fireEvent.click(screen.getByRole("button", { name: "Assign 2 vendors" }));
+    expect(await screen.findByText("Beta Floors: Blacklisted.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Beta Floors")).toBeChecked();
   });
 
   it("says so when no vendor of that trade is on the project", async () => {
@@ -61,11 +82,11 @@ describe("picking one vendor for a task", () => {
   it("is read-only for a team member and on a finished task", async () => {
     const { unmount } = render(<TaskVendorDelegationForm projectId="p1" task={task} user={{ role: "internal_employee" }} roles={["internal_employee"]} onChanged={vi.fn()}/>);
     expect(await screen.findByText("No vendor assigned yet.")).toBeInTheDocument();
-    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     unmount();
     render(<TaskVendorDelegationForm projectId="p1" task={{ ...task, lifecycle_status: "completed" }} user={{ role: "admin" }} roles={[]} onChanged={vi.fn()}/>);
     expect(await screen.findByText("No vendor assigned yet.")).toBeInTheDocument();
-    expect(screen.queryAllByRole("radio")).toHaveLength(0);
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
   });
 
   it("matches trades like the server and gates by role", () => {

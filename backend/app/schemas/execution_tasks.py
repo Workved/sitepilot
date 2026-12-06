@@ -502,6 +502,9 @@ class TaskListItemOut(BaseModel):
     subtasks_done: int = 0
     subtasks_total: int = 0
     vendor_name: str | None = None
+    # Every vendor on the task (a task can have several); `vendor_name`
+    # is these joined with ", ".
+    vendor_names: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
