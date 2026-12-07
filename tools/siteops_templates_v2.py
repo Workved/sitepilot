@@ -265,9 +265,14 @@ TEMPLATES: list[Template] = [
         link="task",
     ),
     Template(
-        "assignment_response", "PM, Supervisor", "task.vendor_responded (+ approval accept/decline later)",
-        "📬 {{1}}",
-        "Work: {{2}}\nBy: {{3}}\nNote: {{4}}\n\nOpen SiteOps to see the assignment.",
+        # Was `assignment_response`, which Meta approved as MARKETING
+        # (2026-12-07) - a title made only of a variable reads as promotional.
+        # A fixed title and a sentence saying what the reply belongs to.
+        "assignment_response_notice", "PM, Supervisor", "task.vendor_responded (+ approval accept/decline later)",
+        "📬 Reply to a work assignment",
+        "Reply: {{1}}\nWork: {{2}}\nFrom: {{3}}\nNote: {{4}}\n\n"
+        "This reply was sent on WhatsApp to a work assignment in your project. "
+        "Open SiteOps to see the assignment and plan the next step.",
         ("Job declined", "T003 - Flooring", "Sharma Tiles (Ravi Kumar)", "Team busy until 20 Dec"),
         ("Job accepted / Job declined / Question about the job", "Task or approval name", "Vendor or employee", "Their note (or -)"),
         link="task",
@@ -289,11 +294,15 @@ TEMPLATES: list[Template] = [
         ("Approval name", "New assignee (or Not assigned yet)"),
     ),
     Template(
-        "approval_update", "Admin, PM, assignee", "project_external_approval.submitted / .decided",
-        "📄 Approval {{1}}",
-        "Approval: {{2}}\nBy: {{3}}\nNote: {{4}}\n\nOpen SiteOps for the documents.",
-        ("approved", "Fire NOC", "Admin (Suresh Rao)", "Certificate uploaded"),
-        ("submitted / approved / rejected", "Approval name", "Who acted", "Note (or -)"),
+        # Was `approval_update`, approved as MARKETING (2026-12-07); see
+        # assignment_response_notice.
+        "approval_status_notice", "Admin, PM, assignee", "project_external_approval.submitted / .decided",
+        "📄 Approval status update",
+        "Status: {{1}}\nApproval: {{2}}\nUpdated by: {{3}}\nNote: {{4}}\n\n"
+        "This is a status update on a project approval you are involved in. "
+        "Open SiteOps to see its documents and history.",
+        ("Approved", "Fire NOC", "Admin (Suresh Rao)", "Certificate uploaded"),
+        ("Submitted / Approved / Rejected", "Approval name", "Who acted", "Note (or -)"),
         link="approval",
     ),
     Template(

@@ -270,10 +270,10 @@ def message_fields(
     if event_type in ("project_external_approval.assigned", "project_external_approval.reassigned"):
         put("assigned_by_name", _user_name(db, payload.get("assigned_by")))
     elif event_type == "project_external_approval.submitted":
-        put("approval_outcome", "submitted")
+        put("approval_outcome", "Submitted")
         put("approval_actor_name", _user_name(db, payload.get("submitted_by")))
     elif event_type == "project_external_approval.decided":
-        put("approval_outcome", str(payload.get("decision") or "decided"))
+        put("approval_outcome", str(payload.get("decision") or "decided").capitalize())
         put("approval_actor_name", _user_name(db, payload.get("decided_by")))
         put("approval_note", payload.get("reason"))
     elif event_type in APPROVAL_REMINDER_STAGES:
