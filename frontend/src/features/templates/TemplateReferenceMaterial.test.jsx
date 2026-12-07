@@ -56,7 +56,7 @@ describe("task reference material", () => {
     expect(within(section).getByText("flooring-spec.pdf")).toBeInTheDocument();
     expect(within(section).getByText("Approved spec")).toBeInTheDocument();
 
-    fireEvent.change(within(section).getByLabelText("Reference file"), { target: { files: [pdf()] } });
+    fireEvent.change(within(section).getByLabelText("Reference files"), { target: { files: [pdf()] } });
     fireEvent.change(within(section).getByLabelText("File description (optional)"), { target: { value: "Method statement" } });
     fireEvent.click(within(section).getByRole("button", { name: /upload/i }));
     await waitFor(() => expect(templatesApi.addReferenceFile).toHaveBeenCalledWith("draft-1", "tasks", "task-1",
@@ -69,12 +69,26 @@ describe("task reference material", () => {
     await waitFor(() => expect(within(section).queryByText("flooring-spec.pdf")).not.toBeInTheDocument());
   });
 
+  it("uploads several picked files one after another, each with the newest revision", async () => {
+    templatesApi.addReferenceFile
+      .mockResolvedValueOnce({ reference: { id: "r2", file_id: "f2", filename: "front.jpg", mime_type: "image/jpeg", size_bytes: 20 }, revision_token: "rev-3" })
+      .mockResolvedValueOnce({ reference: { id: "r3", file_id: "f3", filename: "side.jpg", mime_type: "image/jpeg", size_bytes: 20 }, revision_token: "rev-4" });
+    view();
+    const section = within(await openTask()).getByRole("group", { name: "Reference material" });
+    fireEvent.change(within(section).getByLabelText("Reference files"), { target: { files: [pdf("front.jpg"), pdf("side.jpg")] } });
+    fireEvent.click(within(section).getByRole("button", { name: /upload 2/i }));
+    expect(await within(section).findByText("side.jpg")).toBeInTheDocument();
+    expect(within(section).getByText("front.jpg")).toBeInTheDocument();
+    expect(templatesApi.addReferenceFile).toHaveBeenNthCalledWith(1, "draft-1", "tasks", "task-1", expect.objectContaining({ revisionToken: "rev-1" }));
+    expect(templatesApi.addReferenceFile).toHaveBeenNthCalledWith(2, "draft-1", "tasks", "task-1", expect.objectContaining({ revisionToken: "rev-3" }));
+  });
+
   it("refuses unsupported or oversized files before uploading", async () => {
     view();
     const section = within(await openTask()).getByRole("group", { name: "Reference material" });
-    fireEvent.change(within(section).getByLabelText("Reference file"), { target: { files: [new File(["x"], "tool.exe")] } });
+    fireEvent.change(within(section).getByLabelText("Reference files"), { target: { files: [new File(["x"], "tool.exe")] } });
     expect(await within(section).findByRole("alert")).toHaveTextContent(/must be PDF, JPG, PNG, WebP, DOCX or XLSX/);
-    fireEvent.change(within(section).getByLabelText("Reference file"), { target: { files: [pdf("huge.pdf", 10 * 1024 * 1024 + 1)] } });
+    fireEvent.change(within(section).getByLabelText("Reference files"), { target: { files: [pdf("huge.pdf", 10 * 1024 * 1024 + 1)] } });
     expect(within(section).getByRole("alert")).toHaveTextContent(/10 MB or smaller/);
     expect(within(section).getByRole("button", { name: /upload/i })).toBeDisabled();
     expect(templatesApi.addReferenceFile).not.toHaveBeenCalled();
@@ -118,7 +132,7 @@ describe("prerequisite approval reference material", () => {
     const dialog = await openGate();
     fireEvent.change(within(dialog).getByLabelText("What proof is needed?"), { target: { value: "Stamped NOC copy" } });
     const section = within(dialog).getByRole("group", { name: "Reference material" });
-    fireEvent.change(within(section).getByLabelText("Reference file"), { target: { files: [pdf("noc-form.pdf")] } });
+    fireEvent.change(within(section).getByLabelText("Reference files"), { target: { files: [pdf("noc-form.pdf")] } });
     fireEvent.click(within(section).getByRole("button", { name: /upload/i }));
     await waitFor(() => expect(templatesApi.addReferenceFile).toHaveBeenCalledWith("draft-1", "gates", "gate-1", expect.objectContaining({ revisionToken: "rev-1" })));
     fireEvent.click(within(dialog).getByRole("button", { name: /save approval/i }));

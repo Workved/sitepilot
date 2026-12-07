@@ -342,6 +342,60 @@ class TaskProgressEvidenceApiTests(unittest.TestCase):
             self.assertNotEqual(self.evidence_store[files[0].storage_key], TINY_PNG_BYTES)
             self.assertTrue(files[0].storage_key.endswith(".jpg"))
 
+    def test_submit_progress_with_several_photos_keeps_them_all_on_one_update(self):
+        project = self.activate_project()
+        task = self.task_t001(project["id"])
+
+        self.act_as_supervisor()
+        response = self.submit_progress(
+            project["id"], task.id, note="Bay 3 from three angles.",
+            files=[
+                ("evidence", ("front.png", TINY_PNG_BYTES, "image/png")),
+                ("evidence", ("side.png", TINY_PNG_BYTES, "image/png")),
+                ("evidence", ("top.png", TINY_PNG_BYTES, "image/png")),
+            ],
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["update_type"], "evidence")
+        self.assertEqual(sorted(item["original_filename"] for item in body["evidence"]), ["front.png", "side.png", "top.png"])
+
+        with self.Session() as session:
+            self.assertEqual(len(session.scalars(select(TaskProgressUpdate)).all()), 1)
+            self.assertEqual(len(session.scalars(select(TaskEvidence)).all()), 3)
+            self.assertEqual(len(session.scalars(select(FileObject)).all()), 3)
+            self.assertEqual(len(self.evidence_store), 3)
+
+    def test_one_bad_file_in_a_batch_stores_nothing(self):
+        project = self.activate_project()
+        task = self.task_t001(project["id"])
+
+        self.act_as_supervisor()
+        response = self.submit_progress(
+            project["id"], task.id, note="Mixed batch.",
+            files=[
+                ("evidence", ("good.png", TINY_PNG_BYTES, "image/png")),
+                ("evidence", ("payload.exe", b"not-a-real-image", "application/octet-stream")),
+            ],
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(len(self.evidence_store), 0)
+        with self.Session() as session:
+            self.assertEqual(session.scalar(select(TaskProgressUpdate).limit(1)), None)
+            self.assertEqual(session.scalar(select(FileObject).limit(1)), None)
+
+    def test_more_than_the_file_limit_is_rejected(self):
+        project = self.activate_project()
+        task = self.task_t001(project["id"])
+
+        self.act_as_supervisor()
+        response = self.submit_progress(
+            project["id"], task.id, note="Too many.",
+            files=[("evidence", (f"p{i}.png", TINY_PNG_BYTES, "image/png")) for i in range(11)],
+        )
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(len(self.evidence_store), 0)
+
     def test_submit_text_only_progress_without_evidence_succeeds(self):
         project = self.activate_project()
         task = self.task_t001(project["id"])

@@ -124,10 +124,15 @@ export function SnagItem({ snag, onChange, onRemove, showProject = false, onOpen
     if (ok) { setConfirmDelete(false); onRemove?.(snag); }
   }
 
+  // Several photos (e.g. different angles) in one pick, uploaded one after
+  // another. Each upload returns the whole snag, shown straight away, so a
+  // later file failing never hides the ones already saved.
   async function attach(event) {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files || []);
     event.target.value = "";
-    if (file) await run("file", () => snagsApi.addFile(snag.id, file));
+    if (files.length) await run("file", async () => {
+      for (const file of files) onChange(await snagsApi.addFile(snag.id, file));
+    });
   }
 
   async function download(file) {
@@ -192,9 +197,9 @@ export function SnagItem({ snag, onChange, onRemove, showProject = false, onOpen
           </li>)}
         </ul>}
         {snag.can_attach && <div>
-          <input ref={fileInput} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx" className="hidden" onChange={attach} aria-label="Attach a file"/>
-          <Button size="sm" variant="secondary" loading={busy === "file"} onClick={() => fileInput.current?.click()}><Paperclip size={14}/> Attach a photo or file</Button>
-          <span className="ml-2 text-xs text-slate-400">PDF, JPG, PNG, WebP, DOCX or XLSX, up to 10 MB</span>
+          <input ref={fileInput} type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx" className="hidden" onChange={attach} aria-label="Attach files"/>
+          <Button size="sm" variant="secondary" loading={busy === "file"} onClick={() => fileInput.current?.click()}><Paperclip size={14}/> Attach photos or files</Button>
+          <span className="ml-2 text-xs text-slate-400">You can pick several. PDF, JPG, PNG, WebP, DOCX or XLSX, up to 10 MB each</span>
         </div>}
         {!snag.files.length && !snag.can_attach && <span className="text-sm text-slate-400">None</span>}
       </div>

@@ -1,7 +1,8 @@
 """U3: progress updates and evidence submission (R3).
 
 `TaskProgressService.submit_progress` records an append-only progress note
-against an execution-layer task, optionally with one evidence file. It never
+against an execution-layer task, optionally with evidence files (several
+photos of the same work from different angles, a PDF, or a mix). It never
 changes `Task.lifecycle_status` itself - that stays U2's job, via a later
 `submitted` transition that references this evidence.
 
@@ -17,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -40,6 +42,8 @@ ALLOWED_EVIDENCE_MIME_TYPES: dict[str, str] = {
     "application/pdf": ".pdf",
 }
 MAX_EVIDENCE_SIZE_BYTES = 10 * 1024 * 1024
+# Per progress update. Each file is still capped at MAX_EVIDENCE_SIZE_BYTES.
+MAX_EVIDENCE_FILES = 10
 
 
 class TaskProgressService:
@@ -124,11 +128,11 @@ class TaskProgressService:
         actor: User,
         note: str | None,
         status_claim: str | None = None,
-        evidence_bytes: bytes | None = None,
-        evidence_filename: str | None = None,
-        evidence_content_type: str | None = None,
+        evidence_files: Sequence[tuple[bytes, str | None, str | None]] = (),
         source: str = "portal",
     ) -> TaskProgressUpdate:
+        """`evidence_files` is a list of (bytes, filename, content_type)
+        tuples, the same shape `ProjectGateSubmissionService.submit` takes."""
         project = self._require_access(project_id, actor)
         # Same row lock TaskLifecycleService.transition() takes, held until the
         # commit below. A progress item and a Submit racing on one task are
@@ -157,11 +161,14 @@ class TaskProgressService:
         clean_note = (note or "").strip() or None
         clean_status_claim = (status_claim or "").strip() or None
 
-        if not clean_note and not evidence_bytes:
+        if not clean_note and not evidence_files:
             raise HTTPException(422, "A progress update requires a note, evidence, or both.")
+        if len(evidence_files) > MAX_EVIDENCE_FILES:
+            raise HTTPException(422, f"Attach at most {MAX_EVIDENCE_FILES} evidence files per update.")
 
-        file_object: FileObject | None = None
-        if evidence_bytes is not None:
+        # Every file is checked before any is stored, so one bad file in a
+        # batch is refused without leaving the others behind in storage.
+        for evidence_bytes, _, evidence_content_type in evidence_files:
             if evidence_content_type not in ALLOWED_EVIDENCE_MIME_TYPES:
                 raise HTTPException(422, "Evidence must be JPG, PNG, WebP, or PDF.")
             if len(evidence_bytes) == 0:
@@ -169,6 +176,8 @@ class TaskProgressService:
             if len(evidence_bytes) > MAX_EVIDENCE_SIZE_BYTES:
                 raise HTTPException(422, "Evidence must be 10 MB or smaller.")
 
+        file_objects: list[FileObject] = []
+        for evidence_bytes, evidence_filename, evidence_content_type in evidence_files:
             # Mobile evidence photos arrive several MB uncompressed; shrink
             # before checksum/storage_key/write so what is persisted (and
             # what MAX_EVIDENCE_SIZE_BYTES effectively caps long-term) is
@@ -189,12 +198,14 @@ class TaskProgressService:
                 uploaded_by=actor.id,
             )
             self.db.add(file_object)
+            file_objects.append(file_object)
+        if file_objects:
             self.db.flush()
 
         progress_update = TaskProgressUpdate(
             task_id=task.id,
             project_id=project.id,
-            update_type="evidence" if file_object else "note",
+            update_type="evidence" if file_objects else "note",
             status_claim=clean_status_claim,
             note=clean_note,
             submitted_by=actor.id,
@@ -203,13 +214,14 @@ class TaskProgressService:
         self.db.add(progress_update)
         self.db.flush()
 
-        if file_object:
+        for file_object in file_objects:
             self.db.add(TaskEvidence(
                 task_progress_update_id=progress_update.id,
                 file_id=file_object.id,
-                evidence_type="photo" if evidence_content_type != "application/pdf" else "document",
+                evidence_type="photo" if file_object.mime_type != "application/pdf" else "document",
                 caption=None,
             ))
+        if file_objects:
             self.db.flush()
 
         # Added beyond the plan's literal U4 file list: R6/BR-015 explicitly

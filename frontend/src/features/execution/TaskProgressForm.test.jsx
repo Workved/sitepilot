@@ -39,15 +39,27 @@ describe("TaskProgressForm", () => {
     expect(screen.getByLabelText("Note")).toHaveValue("");
   });
 
-  it("includes the evidence file when one is selected", async () => {
+  it("adds up camera shots and gallery picks, lets one be removed, and sends the rest", async () => {
     taskExecutionApi.submitProgress.mockResolvedValue({});
     render(<TaskProgressForm projectId="p1" task={task} onSubmitted={vi.fn()}/>);
-    const file = new File(["binary"], "site.jpg", { type: "image/jpeg" });
-    fireEvent.change(screen.getByLabelText(/evidence photo or pdf/i), { target: { files: [file] } });
+    const shot = name => new File(["binary"], name, { type: "image/jpeg" });
+    fireEvent.change(screen.getByLabelText(/take photo/i), { target: { files: [shot("front.jpg")] } });
+    fireEvent.change(screen.getByLabelText(/take photo/i), { target: { files: [shot("side.jpg")] } });
+    fireEvent.change(screen.getByLabelText(/choose files/i), { target: { files: [shot("top.jpg"), shot("blurry.jpg")] } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove blurry.jpg" }));
     fireEvent.click(screen.getByRole("button", { name: /submit progress/i }));
     await waitFor(() => expect(taskExecutionApi.submitProgress).toHaveBeenCalledTimes(1));
     const formData = taskExecutionApi.submitProgress.mock.calls[0][2];
-    expect(formData.get("evidence").name).toBe("site.jpg");
+    expect(formData.getAll("evidence").map(file => file.name)).toEqual(["front.jpg", "side.jpg", "top.jpg"]);
+    await waitFor(() => expect(screen.queryByText("front.jpg")).not.toBeInTheDocument());
+  });
+
+  it("blocks submit while a picked file is the wrong type", () => {
+    render(<TaskProgressForm projectId="p1" task={task} onSubmitted={vi.fn()}/>);
+    fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Crew mobilised." } });
+    fireEvent.change(screen.getByLabelText(/choose files/i), { target: { files: [new File(["x"], "notes.txt", { type: "text/plain" })] } });
+    expect(screen.getByText(/notes.txt must be JPG, PNG, WebP, or PDF/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /submit progress/i })).toBeDisabled();
   });
 
   it("shows a backend error inline without clearing the form", async () => {

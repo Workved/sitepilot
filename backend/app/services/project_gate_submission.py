@@ -52,6 +52,8 @@ ALLOWED_EVIDENCE_MIME_TYPES: dict[str, str] = {
     "application/pdf": ".pdf",
 }
 MAX_EVIDENCE_SIZE_BYTES = 10 * 1024 * 1024
+# Per portal submission (WhatsApp sessions link their own files instead).
+MAX_EVIDENCE_FILES = 10
 
 
 class ProjectGateSubmissionService:
@@ -119,7 +121,7 @@ class ProjectGateSubmissionService:
     ) -> ProjectExternalApprovalSubmission:
         """`files` is a list of (bytes, filename, content_type) tuples -
         the router reads uploads before calling in, same shape
-        `submit_task_progress` uses for its single evidence file.
+        `TaskProgressService.submit_progress` takes.
 
         `existing_file_ids` (KTD17) is the alternative shape
         `GateEvidenceSessionService.close_session` uses: a WhatsApp
@@ -152,7 +154,11 @@ class ProjectGateSubmissionService:
                 evidence_type = "photo" if file_object.mime_type != "application/pdf" else "document"
                 file_objects.append((file_object, evidence_type))
         else:
-            for evidence_bytes, evidence_filename, evidence_content_type in files:
+            if len(files) > MAX_EVIDENCE_FILES:
+                raise HTTPException(422, f"Attach at most {MAX_EVIDENCE_FILES} evidence files per submission.")
+            # Every file is checked before any is stored, so one bad file in
+            # a batch is refused without leaving the others behind in storage.
+            for evidence_bytes, _, evidence_content_type in files:
                 if evidence_content_type not in ALLOWED_EVIDENCE_MIME_TYPES:
                     raise HTTPException(422, "Evidence must be JPG, PNG, WebP, or PDF.")
                 if len(evidence_bytes) == 0:
@@ -160,6 +166,7 @@ class ProjectGateSubmissionService:
                 if len(evidence_bytes) > MAX_EVIDENCE_SIZE_BYTES:
                     raise HTTPException(422, "Evidence must be 10 MB or smaller.")
 
+            for evidence_bytes, evidence_filename, evidence_content_type in files:
                 # See task_progress.py's identical call - mobile evidence
                 # photos are shrunk before checksum/storage_key/write. No-op
                 # for a PDF.

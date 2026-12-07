@@ -229,6 +229,22 @@ describe("ExternalApprovalsPanel", () => {
     await waitFor(() => expect(taskExecutionApi.submitExternalApprovalEvidence).toHaveBeenCalledWith("p1", "a1", expect.any(FormData)));
   });
 
+  it("keeps every photo across separate camera shots instead of replacing the last one", async () => {
+    taskExecutionApi.listExternalApprovals.mockResolvedValue([
+      { ...baseApproval, status: "assigned", assigned_to_user_id: employee.id, assigned_to_name: "employee" },
+    ]);
+    taskExecutionApi.submitExternalApprovalEvidence.mockResolvedValue({});
+    renderPanel(employee);
+    await openApproval("FIRE-NOC");
+    const shot = name => new File(["binary"], name, { type: "image/jpeg" });
+    fireEvent.change(await screen.findByLabelText(/take photo/i), { target: { files: [shot("noc-front.jpg")] } });
+    fireEvent.change(screen.getByLabelText(/take photo/i), { target: { files: [shot("noc-back.jpg")] } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit for Admin review" }));
+    await waitFor(() => expect(taskExecutionApi.submitExternalApprovalEvidence).toHaveBeenCalledTimes(1));
+    const formData = taskExecutionApi.submitExternalApprovalEvidence.mock.calls[0][2];
+    expect(formData.getAll("evidence").map(file => file.name)).toEqual(["noc-front.jpg", "noc-back.jpg"]);
+  });
+
   it("displays the rejection reason above the resubmission form", async () => {
     taskExecutionApi.listExternalApprovals.mockResolvedValue([
       { ...baseApproval, status: "assigned", assigned_to_user_id: employee.id, assigned_to_name: "employee", rejection_reason: "Missing a signature page." },

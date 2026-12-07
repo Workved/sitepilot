@@ -87,8 +87,21 @@ describe("Snag list", () => {
     expect(screen.getByLabelText("Notes")).toBeDisabled();
     expect(screen.getAllByText("Not set").length).toBeGreaterThan(0);
     expect(screen.queryByLabelText("Title")).toBeNull();
-    expect(screen.getByRole("button", { name: /Attach a photo or file/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Attach photos or files/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Delete/ })).toBeNull();
+  });
+
+  it("attaches several photos picked at once, uploading each in turn", async () => {
+    const photo = name => new File(["x"], name, { type: "image/jpeg" });
+    const withFiles = names => ({ ...ITEMS[0], files: names.map((filename, i) => ({ id: `f${i}`, filename })) });
+    snagsApi.addFile.mockResolvedValueOnce(withFiles(["front.jpg"])).mockResolvedValueOnce(withFiles(["front.jpg", "side.jpg"]));
+    render(<SnagList projectId="p1" user={ME}/>);
+    fireEvent.click(await screen.findByText("Touch up paint"));
+    fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [photo("front.jpg"), photo("side.jpg")] } });
+    await waitFor(() => expect(snagsApi.addFile).toHaveBeenCalledTimes(2));
+    expect(snagsApi.addFile.mock.calls.map(([id, file]) => [id, file.name])).toEqual([["s1", "front.jpg"], ["s1", "side.jpg"]]);
+    expect(await screen.findByRole("button", { name: "Download side.jpg" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download front.jpg" })).toBeInTheDocument();
   });
 
   it("is read-only on archived projects", async () => {
