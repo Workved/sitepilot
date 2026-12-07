@@ -129,7 +129,7 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
     "task.vendor_responded": TemplateSpec(
         # A vendor answered a job on WhatsApp (ACCEPT / DECLINE / CLARIFY),
         # told to the project's PM and Supervisor. Template not created in
-        # Meta yet (`assignment_response` in the template redesign).
+        # Meta for v1 (v2 sends `assignment_response_notice`).
         "TBD_assignment_response", "en", ("response_label", "task_label", "vendor_label", "note"),
     ),
     "task.vendor_unassigned": TemplateSpec(
@@ -450,7 +450,7 @@ _APPROVAL_ASSIGNED = _v2(
     quick_replies=("GATEACCEPT {approval_ref}", "GATEDECLINE {approval_ref}"),
 )
 _APPROVAL_HANDED_OVER = _v2("approval_handed_over", "gate_name", "approval_assignee_name", link=False)
-_APPROVAL_UPDATE = _v2("approval_update", "approval_outcome", "gate_name", "approval_actor_name", "approval_note")
+_APPROVAL_UPDATE = _v2("approval_status_notice", "approval_outcome", "gate_name", "approval_actor_name", "approval_note")
 _APPROVAL_REMINDER = _v2(
     "approval_reminder", "approval_reminder_stage", "gate_name", "approval_due_label", "approval_assignee_name",
 )
@@ -475,7 +475,7 @@ V2_TEMPLATES: dict[str, TemplateSpec] = {
         "task_support_changed", "task_label", "previous_employee_name", "replacement_employee_name", "reason_code_label",
     ),
     "task.evidence_submitted": _v2("task_work_submitted", "task_label", "submitter_name", "update_type_label"),
-    "task.vendor_responded": _v2("assignment_response", "response_label", "task_label", "vendor_label", "note"),
+    "task.vendor_responded": _v2("assignment_response_notice", "response_label", "task_label", "vendor_label", "note"),
     "task.added": _v2(
         "task_added", "task_label", "planned_start_date_label", "planned_end_date_label", "added_by_name", "reason",
     ),

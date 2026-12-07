@@ -324,9 +324,20 @@ rather than copying it here.
   commands) are free-form text, not templates: WhatsApp allows that within 24
   hours of their message, with no approval and no charge.
 
+**Status 2026-12-07:** all 31 approved. Meta approved `assignment_response`,
+`approval_update` and `project_broadcast` as **Marketing** (higher price,
+per-person limits). The first two were resubmitted as Utility under new names,
+`assignment_response_notice` and `approval_status_notice`, with a fixed title
+instead of a title made of a variable; the backend sends the new names. The
+old two stay in Meta unused. `project_broadcast` is an announcement, so
+Marketing is accepted for it. Test sends of `task_status_changed`,
+`task_assigned_vendor`, `vendor_task_dates_changed` and `approval_assigned`,
+built by the backend's `render_components`, were accepted by Meta.
+
 **Turning v2 on:** check every template is approved
 (`python3 tools/siteops_templates_v2.py --waba-id 350871471452682 --status`),
-then set `WHATSAPP_TEMPLATES_V2=true` on Render. Until then the v1 templates
+then add `WHATSAPP_TEMPLATES_V2=true` in the Render dashboard (it is not in
+`render.yaml`). Until then the v1 templates
 above are sent. Changing a template in Meta means changing it in the script
 and the registry together.
 
