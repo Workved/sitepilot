@@ -151,9 +151,7 @@ class TaskRowLockPostgresTests(unittest.TestCase):
     def log_progress(self, session, with_file: bool):
         return TaskProgressService(session).submit_progress(
             self.project.id, self.task.id, session.get(User, self.supervisor.id), note="Progress",
-            evidence_bytes=TINY_PNG if with_file else None,
-            evidence_filename="photo.png" if with_file else None,
-            evidence_content_type="image/png" if with_file else None,
+            evidence_files=[(TINY_PNG, "photo.png", "image/png")] if with_file else (),
         )
 
     def submit(self, session):

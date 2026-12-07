@@ -469,20 +469,18 @@ async def submit_task_progress(
     task_id: uuid.UUID,
     note: str | None = Form(default=None),
     status_claim: str | None = Form(default=None),
-    evidence: UploadFile | None = File(default=None),
+    evidence: list[UploadFile] = File(default=[]),
     actor: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
-    evidence_bytes = await evidence.read() if evidence is not None else None
+    evidence_files = [(await upload.read(), upload.filename, upload.content_type) for upload in evidence]
     progress_update = TaskProgressService(db).submit_progress(
         project_id,
         task_id,
         actor,
         note=note,
         status_claim=status_claim,
-        evidence_bytes=evidence_bytes,
-        evidence_filename=evidence.filename if evidence is not None else None,
-        evidence_content_type=evidence.content_type if evidence is not None else None,
+        evidence_files=evidence_files,
     )
     return _progress_update_out(db, progress_update)
 

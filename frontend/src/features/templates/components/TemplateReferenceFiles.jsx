@@ -30,29 +30,37 @@ function apiMessage(error, fallback) {
  */
 export function TemplateReferenceFiles({ versionId, kind, ownerId, files: initialFiles = [], revisionToken, onChanged }) {
   const [files, setFiles] = useState(initialFiles);
-  const [file, setFile] = useState(null);
+  const [chosen, setChosen] = useState([]);
   const [description, setDescription] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [inputKey, setInputKey] = useState(0);
 
-  function choose(chosen) {
-    setError("");
-    if (!chosen) { setFile(null); return; }
-    const problem = fileProblem(chosen);
-    setError(problem);
-    setFile(problem ? null : chosen);
+  function choose(fileList) {
+    const picked = Array.from(fileList || []);
+    const bad = picked.find(fileProblem);
+    setError(bad ? `${bad.name}: ${fileProblem(bad)}` : "");
+    setChosen(bad ? [] : picked);
   }
 
+  // Several files go up one after another: each upload is its own draft
+  // change, so the next one has to carry the revision token the last returned.
   async function upload() {
-    if (!file || busy) return;
+    if (!chosen.length || busy) return;
     setBusy(true); setError("");
+    let token = revisionToken;
+    let uploaded = 0;
     try {
-      const response = await templatesApi.addReferenceFile(versionId, kind, ownerId, { file, description: description.trim(), revisionToken });
-      setFiles(current => [...current, response.reference]);
-      setFile(null); setDescription(""); setInputKey(key => key + 1);
-      onChanged?.(response.revision_token);
+      for (const file of chosen) {
+        const response = await templatesApi.addReferenceFile(versionId, kind, ownerId, { file, description: description.trim(), revisionToken: token });
+        token = response.revision_token;
+        uploaded += 1;
+        setFiles(current => [...current, response.reference]);
+        onChanged?.(token);
+      }
+      setChosen([]); setDescription(""); setInputKey(key => key + 1);
     } catch (caught) {
+      setChosen(current => current.slice(uploaded));
       setError(apiMessage(caught, "The file could not be uploaded."));
     } finally {
       setBusy(false);
@@ -93,11 +101,11 @@ export function TemplateReferenceFiles({ versionId, kind, ownerId, files: initia
       <Button size="icon" variant="ghost" aria-label={`Remove ${reference.filename}`} disabled={busy} onClick={() => remove(reference)}><Trash2 size={15}/></Button>
     </li>)}</ul> : <p className="text-sm font-semibold text-slate-500">No reference files yet.</p>}
     <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-      <Field label="Reference file" hint="PDF, JPG, PNG, WebP, DOCX or XLSX, up to 10 MB.">
-        <input key={inputKey} aria-label="Reference file" type="file" accept={ACCEPTED_EXTENSIONS.join(",")} onChange={event => choose(event.target.files?.[0] || null)} className="text-sm"/>
+      <Field label="Reference files" hint="You can pick several. PDF, JPG, PNG, WebP, DOCX or XLSX, up to 10 MB each.">
+        <input key={inputKey} aria-label="Reference files" type="file" multiple accept={ACCEPTED_EXTENSIONS.join(",")} onChange={event => choose(event.target.files)} className="text-sm"/>
       </Field>
       <Field label="File description (optional)"><Input aria-label="File description (optional)" value={description} maxLength={500} onChange={event => setDescription(event.target.value)}/></Field>
-      <Button type="button" variant="secondary" disabled={!file || busy} loading={busy} onClick={upload}><Upload size={15}/> Upload</Button>
+      <Button type="button" variant="secondary" disabled={!chosen.length || busy} loading={busy} onClick={upload}><Upload size={15}/> {chosen.length > 1 ? `Upload ${chosen.length}` : "Upload"}</Button>
     </div>
     {error && <p role="alert" className="text-xs font-bold text-rose-700">{error}</p>}
   </div>;

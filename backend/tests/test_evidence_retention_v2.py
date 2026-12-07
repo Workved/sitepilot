@@ -143,7 +143,7 @@ class EvidenceRetentionSweepTests(unittest.TestCase):
         try:
             update = TaskProgressService(db).submit_progress(
                 self.project_id, self.task_id, self.admin_user(), note="Evidence.",
-                evidence_bytes=TINY_PNG_BYTES, evidence_filename="proof.png", evidence_content_type="image/png",
+                evidence_files=[(TINY_PNG_BYTES, "proof.png", "image/png")],
             )
             evidence = db.scalar(select(TaskEvidence).where(TaskEvidence.task_progress_update_id == update.id))
             return db.get(FileObject, evidence.file_id)
