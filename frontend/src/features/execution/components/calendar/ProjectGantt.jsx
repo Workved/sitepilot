@@ -102,7 +102,9 @@ function TaskBar({ data }) {
   const onTime = actual && late ? { start: actual.start, end: plan.end < actual.start ? actual.start : plan.end } : actual;
   const thick = data.isProject || data.isPhase;
 
-  return <div className="relative h-full w-full">
+  // `isolate` keeps the tracks' z-10/z-20 inside this bar; without it they
+  // paint over SVAR's sticky dates header (z-index 5) as the rows scroll.
+  return <div className="relative isolate h-full w-full">
     {(name || tags.length > 0) && <span className="pointer-events-none absolute bottom-[calc(50%+4px)] left-0 flex items-center gap-1.5 whitespace-nowrap text-[11px] font-bold leading-4 text-slate-800">
       {data.isTarget && <span className="text-slate-500">◆</span>}{name}
       {tags.slice(0, 2).map(tag => <span key={tag.text} className={`rounded-full px-1.5 text-[10px] font-medium leading-4 ${TAG_TONE[tag.tone]}`}>{tag.text}</span>)}
