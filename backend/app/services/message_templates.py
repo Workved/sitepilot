@@ -66,6 +66,9 @@ class TemplateSpec:
     # a template without a header variable. The v2 templates' header is
     # "Project: {{1}}", filled with the project name.
     header_field: str | None = None
+    # A PDF header instead (a long material order's full item list):
+    # `items_pdf_link` is signed at send time, see message_dispatch.
+    header_document: bool = False
 
     @property
     def is_placeholder(self) -> bool:
@@ -488,10 +491,49 @@ _ROLE_CHANGE = _v2("role_change_update", "role_change_outcome", "role_label", "r
 # ORDERACCEPT / ORDERDECLINE <MO number>) and a cancellation; the project's PM
 # and Supervisor get the vendor's answer. Only emitted while
 # settings.material_order_whatsapp_enabled is on.
-_MATERIAL_ORDER_NEW = _v2(
-    "material_order_new", "order_label", "delivery_date_label", "site_address", "item_count", "items_label",
-    "site_contact", "order_notes", link=False, quick_replies=("ORDERACCEPT {order_ref}", "ORDERDECLINE {order_ref}"),
-)
+# Vendor messages that list the items: one template per item count (a
+# template field can't hold line breaks, so each item is its own "•" line),
+# and a _list variant for 6+ items with the full list as a PDF header.
+# `materials._emit` sets `item_variant` ("1".."5" or "list") and item_1..;
+# `pick_item_variant` swaps in the right one at send time.
+MAX_ITEM_LINES = 5
+
+
+def _item_family(name: str, head: tuple[str, ...], quick_replies: tuple[str, ...]) -> dict[str, TemplateSpec]:
+    family = {
+        str(count): _v2(f"{name}_{count}", *head, *(f"item_{i}" for i in range(1, count + 1)), link=False, quick_replies=quick_replies)
+        for count in range(1, MAX_ITEM_LINES + 1)
+    }
+    family["list"] = TemplateSpec(
+        f"{name}_list", "en",
+        ("project_name", *head, "item_count", "item_1", "item_2", "item_3", "item_4", "items_more"),
+        quick_reply_payloads=quick_replies, header_document=True,
+    )
+    return family
+
+
+ITEM_VARIANTS: dict[str, dict[str, TemplateSpec]] = {
+    "material_order.placed": _item_family(
+        "material_order_new", ("order_label", "delivery_date_label", "site_address", "site_contact", "order_notes"),
+        ("ORDERACCEPT {order_ref}", "ORDERDECLINE {order_ref}"),
+    ),
+    "material_order.delivery_reminder": _item_family(
+        "material_delivery_tomorrow", ("order_label", "delivery_date_label", "site_address", "site_contact"),
+        ("ORDERCONFIRM {order_ref}", "ORDERDELAY {order_ref}"),
+    ),
+}
+
+
+def pick_item_variant(event_type: str, spec: TemplateSpec | None, payload: dict) -> TemplateSpec | None:
+    """The variant for this message's item count. An event queued without
+    `item_variant` (older code) gets the one-item variant, its items on one line."""
+    family = ITEM_VARIANTS.get(event_type)
+    if spec is None or family is None or spec not in family.values():
+        return spec
+    return family.get(str(payload.get("item_variant") or "1"), spec)
+
+
+_MATERIAL_ORDER_NEW = ITEM_VARIANTS["material_order.placed"]["1"]
 _MATERIAL_ORDER_CANCELLED = _v2(
     "material_order_cancelled", "order_label", "delivery_date_label", "reason", "site_contact", link=False,
 )
@@ -501,10 +543,19 @@ _MATERIAL_DRAFT_REMINDER = _v2(
     "material_draft_reminder", "order_label", "task_label", "task_start_label", "vendor_label", "item_count",
     "items_label", "lead_days",
 )
-_MATERIAL_DELIVERY_TOMORROW = _v2(
-    "material_delivery_tomorrow", "order_label", "delivery_date_label", "site_address", "item_count", "items_label",
-    "site_contact", link=False, quick_replies=("ORDERCONFIRM {order_ref}", "ORDERDELAY {order_ref}"),
-)
+_MATERIAL_DELIVERY_TOMORROW = ITEM_VARIANTS["material_order.delivery_reminder"]["1"]
+# The answer to a vendor's tap on an order (Accept / Decline / Will deliver /
+# Can't deliver): templates, so they look like the order itself.
+_MATERIAL_REPLIES = {
+    "vendor_reply.order_accepted": _v2(
+        "material_order_accepted_reply", "order_ref", "delivery_date_label", "site_address", "site_contact", link=False),
+    "vendor_reply.order_declined": _v2(
+        "material_order_declined_reply", "order_ref", "delivery_date_label", "site_contact", link=False),
+    "vendor_reply.order_delivery_confirmed": _v2(
+        "material_delivery_confirmed_reply", "order_ref", "delivery_date_label", "site_address", "site_contact", link=False),
+    "vendor_reply.order_delivery_delayed": _v2(
+        "material_delivery_delayed_reply", "order_ref", "delivery_date_label", "site_contact", link=False),
+}
 _MATERIAL_ORDER_CHANGED = _v2(
     "material_order_changed", "order_label", "change_label", "before_label", "after_label", "site_contact",
     link=False, quick_replies=("ORDERACCEPT {order_ref}", "ORDERDECLINE {order_ref}"),
@@ -525,6 +576,7 @@ TEMPLATE_REGISTRY.update({
     "material_order.changed": _MATERIAL_ORDER_CHANGED,
     "material_order.task_moved": _MATERIAL_TASK_MOVED,
     "material_order.delivery_overdue": _MATERIAL_DELIVERY_CHECK,
+    **_MATERIAL_REPLIES,
 })
 
 V2_TEMPLATES: dict[str, TemplateSpec] = {
@@ -571,6 +623,7 @@ V2_TEMPLATES: dict[str, TemplateSpec] = {
     "material_order.changed": _MATERIAL_ORDER_CHANGED,
     "material_order.task_moved": _MATERIAL_TASK_MOVED,
     "material_order.delivery_overdue": _MATERIAL_DELIVERY_CHECK,
+    **_MATERIAL_REPLIES,
     # ---- external approvals -------------------------------------------
     "project_external_approval.assigned": _APPROVAL_ASSIGNED,
     "project_external_approval.reassigned": _APPROVAL_ASSIGNED,
@@ -721,6 +774,14 @@ def render_components(spec: TemplateSpec, payload: dict) -> list[dict]:
     may not contain new lines, tabs or more than four spaces in a row
     (error 132018), so those are collapsed to single spaces."""
     components: list[dict] = []
+    if spec.header_document:
+        components.append({
+            "type": "header",
+            "parameters": [{"type": "document", "document": {
+                "link": payload.get("items_pdf_link") or "",
+                "filename": payload.get("items_pdf_filename") or "item-list.pdf",
+            }}],
+        })
     if spec.header_field:
         components.append({
             "type": "header",

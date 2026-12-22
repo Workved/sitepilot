@@ -16,6 +16,7 @@ from app.config import settings
 from app.services import message_templates
 from app.services.message_templates import (
     HEADER_VALUE_MAX,
+    ITEM_VARIANTS,
     V2_AUDIENCE_TEMPLATES,
     V2_SILENT_EVENTS,
     V2_TEMPLATES,
@@ -33,7 +34,8 @@ _spec.loader.exec_module(meta_templates)
 def _backend_specs() -> dict[str, list]:
     """Every v2 template spec the backend can send, by Meta template name."""
     specs: dict[str, list] = {}
-    for spec in [*V2_TEMPLATES.values(), *(s for o in V2_AUDIENCE_TEMPLATES.values() for s in o.values() if s)]:
+    for spec in [*V2_TEMPLATES.values(), *(s for o in V2_AUDIENCE_TEMPLATES.values() for s in o.values() if s),
+                 *(s for family in ITEM_VARIANTS.values() for s in family.values())]:
         if spec.session_text is None:
             specs.setdefault(spec.meta_template_name, []).append(spec)
     return specs
@@ -51,7 +53,10 @@ class V2RegistryMatchesMetaTests(unittest.TestCase):
             for spec in specs:
                 with self.subTest(template=name):
                     self.assertEqual(len(spec.variable_order), len(template.samples))
-                    self.assertEqual(spec.header_field, "project_name")
+                    # A PDF header (long material orders) or "Project: {{1}}".
+                    self.assertEqual(spec.header_document, template.document_header)
+                    if not spec.header_document:
+                        self.assertEqual(spec.header_field, "project_name")
                     self.assertEqual(len(spec.quick_reply_payloads), len(template.quick_replies))
                     self.assertEqual(spec.url_button_field is not None, template.link is not None)
                     if template.link:

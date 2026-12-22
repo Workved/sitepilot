@@ -120,7 +120,8 @@ from app.models import EmployeeProfile, User, UserRole
 from app.project_models import V2ProjectMembership
 from app.services.account_setup import mint_token
 from app.config import settings
-from app.services.message_templates import TemplateSpec, render_components, render_session_text, resolve_for
+from app.services import evidence_storage
+from app.services.message_templates import TemplateSpec, pick_item_variant, render_components, render_session_text, resolve_for
 from app.services.task_approval import TaskApprovalService
 from app.services.task_lifecycle import latest_submitter_user_id
 from app.services.whatsapp_message_fields import message_fields
@@ -1015,6 +1016,9 @@ class MessageDispatchService:
             fields = template_fields(self.db, event.payload or {})
         if spec.url_button_field == "setup_token":
             fields["setup_token"] = mint_token(self.db, uuid.UUID((event.payload or {})["user_id"]))
+        if spec.header_document and (event.payload or {}).get("items_pdf_key"):
+            # A fresh link per attempt: Meta fetches the PDF when it sends.
+            fields["items_pdf_link"] = evidence_storage.signed_url(event.payload["items_pdf_key"], 6 * 3600)
         return fields
 
     # ---- delivery -----------------------------------------------------
@@ -1227,7 +1231,7 @@ class MessageDispatchService:
         events = self._select_events(limit)
         for event in events:
             for recipient in self._resolve_recipients(event):
-                spec = resolve_for(event.event_type, self._audience(event, recipient))
+                spec = pick_item_variant(event.event_type, resolve_for(event.event_type, self._audience(event, recipient)), event.payload or {})
                 if spec is None:
                     continue  # this audience gets nothing for this event
                 self._dispatch_to_recipient(event, recipient, spec)
