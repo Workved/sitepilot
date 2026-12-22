@@ -40,6 +40,21 @@ from app.services.outbox import OutboxService
 from app.services.task_schedule_cascade import Edge, PlannedTask, Shift, plan_dependent_shifts
 
 
+
+def follow_material_orders(db, tasks) -> None:
+    """Runs app.services.materials.follow_task_dates inside a savepoint, so
+    a database without the material tables (some test setups) changes
+    nothing."""
+    from sqlalchemy.exc import OperationalError, ProgrammingError
+
+    from app.services.materials import follow_task_dates
+
+    try:
+        with db.begin_nested():
+            follow_task_dates(db, tasks)
+    except (OperationalError, ProgrammingError):
+        pass
+
 class TaskRescheduleService:
     def __init__(self, db: Session):
         self.db = db
@@ -215,6 +230,8 @@ class TaskRescheduleService:
             self._audit(actor, project, row, (shift.from_start, shift.from_end), (shift.to_start, shift.to_end),
                         f"Moved with {task.original_code}: {clean_reason}", occurred_at, moved_with=task)
         self.db.flush()
+        # Material orders for these tasks: drafts move, sent orders ask.
+        follow_material_orders(self.db, [task] + [row for row, _ in dependents])
 
         # One notification for the whole change, not one per moved task.
         OutboxService(self.db).emit(

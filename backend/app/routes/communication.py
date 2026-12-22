@@ -237,7 +237,7 @@ def get_hub(user: User = Depends(current_user), db: Session = Depends(get_db)):
             "parent_vendor_id": str(v.parent_vendor_id) if v.parent_vendor_id else None,
             "contact_person": v.contact_person, "phone": v.phone, "whatsapp": v.whatsapp,
             "email": v.email, "address": v.address, "gst_number": v.gst_number,
-            "notes": v.notes, "avatar": v.avatar, "created_at": v.created_at.isoformat(),
+            "notes": v.notes, "avatar": v.avatar, "sells_material": bool(v.sells_material), "created_at": v.created_at.isoformat(),
         } for v in vendors],
         "contacts": [{
             "id": str(c.id), "vendor_id": str(c.vendor_id), "name": c.name, "designation": c.designation,
@@ -475,6 +475,8 @@ def update_contractor(vendor_id: uuid.UUID, payload: ContractorProfileIn, actor:
     vendor.address = payload.address or None
     vendor.gst_number = payload.gst_number or None
     vendor.notes = payload.notes or None
+    if payload.sells_material is not None:
+        vendor.sells_material = payload.sells_material
     set_vendor_capabilities(db, vendor.id, payload.category_ids)
     db.commit()
     return {"id": str(vendor.id)}

@@ -398,10 +398,36 @@ TEMPLATE_REGISTRY: dict[str, TemplateSpec] = {
             "not_recorded": (
                 "Sorry, we could not record your answer right now. Please call the site team."
             ),
+            # Material orders (ORDERACCEPT / ORDERDECLINE <MO number>).
+            "order_accepted": (
+                "Thank you. You have accepted material order {order_ref} for project {project_name}, "
+                "to deliver on {delivery_date_label}. The site team has been told."
+            ),
+            "order_declined": (
+                "You have declined material order {order_ref} for project {project_name}. "
+                "The site team has been told and will contact you if needed."
+            ),
+            "order_already_answered": (
+                "Material order {order_ref} for project {project_name} is already {order_status_label}, "
+                "so your answer was not recorded. Please call the site team if something has changed."
+            ),
+            "order_delivery_confirmed": (
+                "Thank you. The site team knows you will deliver material order {order_ref} "
+                "for project {project_name} on {delivery_date_label}."
+            ),
+            "order_delivery_delayed": (
+                "Thank you for telling us. The site team has been told that material order {order_ref} "
+                "for project {project_name} can't arrive on {delivery_date_label}. They will call you."
+            ),
+            "order_not_found": (
+                "Sorry, the order number {ref} does not match any order for your company. "
+                "Please check the number in the order message and try again."
+            ),
             "not_understood": (
-                "Sorry, we could not understand this message. To answer a job, tap Accept or Decline "
-                "on the job message, or reply ACCEPT or DECLINE followed by the job code, "
-                "for example: ACCEPT 1A2B3C4D"
+                "Sorry, we could not understand this message. To answer a job or a material order, "
+                "tap Accept or Decline on its message. You can also reply ACCEPT or DECLINE followed by "
+                "the job code (for example: ACCEPT 1A2B3C4D), or ORDERACCEPT or ORDERDECLINE followed by "
+                "the order number (for example: ORDERACCEPT MO1042)"
             ),
         }.items()
     },
@@ -458,6 +484,49 @@ _PROJECT_ADDED = _v2("project_added", "recipient_role_label", "site_address", "p
 _VENDOR_ADDED = _v2("vendor_added_to_project", "recipient_vendor_name", "site_address", "pm_contact", link=False)
 _ROLE_CHANGE = _v2("role_change_update", "role_change_outcome", "role_label", "role_change_person", "role_change_reason")
 
+# Material orders: the vendor gets the order (Accept / Decline send
+# ORDERACCEPT / ORDERDECLINE <MO number>) and a cancellation; the project's PM
+# and Supervisor get the vendor's answer. Only emitted while
+# settings.material_order_whatsapp_enabled is on.
+_MATERIAL_ORDER_NEW = _v2(
+    "material_order_new", "order_label", "delivery_date_label", "site_address", "item_count", "items_label",
+    "site_contact", "order_notes", link=False, quick_replies=("ORDERACCEPT {order_ref}", "ORDERDECLINE {order_ref}"),
+)
+_MATERIAL_ORDER_CANCELLED = _v2(
+    "material_order_cancelled", "order_label", "delivery_date_label", "reason", "site_contact", link=False,
+)
+_MATERIAL_ORDER_RESPONSE = _v2("material_order_response", "order_label", "vendor_label", "response_label", "note")
+# Reminders around an order (sent by the material reminder scheduler).
+_MATERIAL_DRAFT_REMINDER = _v2(
+    "material_draft_reminder", "order_label", "task_label", "task_start_label", "vendor_label", "item_count",
+    "items_label", "lead_days",
+)
+_MATERIAL_DELIVERY_TOMORROW = _v2(
+    "material_delivery_tomorrow", "order_label", "delivery_date_label", "site_address", "item_count", "items_label",
+    "site_contact", link=False, quick_replies=("ORDERCONFIRM {order_ref}", "ORDERDELAY {order_ref}"),
+)
+_MATERIAL_ORDER_CHANGED = _v2(
+    "material_order_changed", "order_label", "change_label", "before_label", "after_label", "site_contact",
+    link=False, quick_replies=("ORDERACCEPT {order_ref}", "ORDERDECLINE {order_ref}"),
+)
+_MATERIAL_TASK_MOVED = _v2(
+    "material_task_moved", "order_label", "vendor_label", "task_label", "task_start_label", "delivery_date_label",
+)
+_MATERIAL_DELIVERY_CHECK = _v2(
+    "material_delivery_check", "order_label", "vendor_label", "delivery_date_label", "item_count", "items_label",
+)
+# Created only in the v2 design, so they send the same with v2 on or off.
+TEMPLATE_REGISTRY.update({
+    "material_order.placed": _MATERIAL_ORDER_NEW,
+    "material_order.cancelled": _MATERIAL_ORDER_CANCELLED,
+    "material_order.vendor_responded": _MATERIAL_ORDER_RESPONSE,
+    "material_order.draft_due": _MATERIAL_DRAFT_REMINDER,
+    "material_order.delivery_reminder": _MATERIAL_DELIVERY_TOMORROW,
+    "material_order.changed": _MATERIAL_ORDER_CHANGED,
+    "material_order.task_moved": _MATERIAL_TASK_MOVED,
+    "material_order.delivery_overdue": _MATERIAL_DELIVERY_CHECK,
+})
+
 V2_TEMPLATES: dict[str, TemplateSpec] = {
     # ---- tasks ---------------------------------------------------------
     "task.status_changed": _v2(
@@ -493,6 +562,15 @@ V2_TEMPLATES: dict[str, TemplateSpec] = {
         link=False, quick_replies=("ACCEPT {assignment_ref}", "DECLINE {assignment_ref}"),
     ),
     "task.vendor_unassigned": _v2("task_vendor_removed", "task_label", "reason", link=False),
+    # ---- material orders (app/services/materials.py) ---------------------
+    "material_order.placed": _MATERIAL_ORDER_NEW,
+    "material_order.cancelled": _MATERIAL_ORDER_CANCELLED,
+    "material_order.vendor_responded": _MATERIAL_ORDER_RESPONSE,
+    "material_order.draft_due": _MATERIAL_DRAFT_REMINDER,
+    "material_order.delivery_reminder": _MATERIAL_DELIVERY_TOMORROW,
+    "material_order.changed": _MATERIAL_ORDER_CHANGED,
+    "material_order.task_moved": _MATERIAL_TASK_MOVED,
+    "material_order.delivery_overdue": _MATERIAL_DELIVERY_CHECK,
     # ---- external approvals -------------------------------------------
     "project_external_approval.assigned": _APPROVAL_ASSIGNED,
     "project_external_approval.reassigned": _APPROVAL_ASSIGNED,
@@ -554,6 +632,14 @@ V2_TEMPLATES: dict[str, TemplateSpec] = {
 V2_AUDIENCE_TEMPLATES: dict[str, dict[str, TemplateSpec | None]] = {
     "task.vendor_assigned": {"staff": None},
     "task.vendor_unassigned": {"staff": None},
+    "material_order.placed": {"staff": None},
+    "material_order.cancelled": {"staff": None},
+    "material_order.vendor_responded": {"vendor": None},
+    "material_order.draft_due": {"vendor": None},
+    "material_order.delivery_reminder": {"staff": None},
+    "material_order.changed": {"staff": None},
+    "material_order.task_moved": {"vendor": None},
+    "material_order.delivery_overdue": {"vendor": None},
     "task.rescheduled": {"vendor": _v2(
         "vendor_task_dates_changed", "task_label", "old_dates_label", "new_dates_label", "reason", "site_contact",
         link=False,

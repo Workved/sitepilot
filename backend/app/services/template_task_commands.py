@@ -31,6 +31,7 @@ from app.template_task_mutation_schemas import (
     TemplateTaskUpdateRequest,
 )
 
+from app.services.materials import clean_task_materials
 
 TASK_FIELDS = (
     "code",
@@ -49,6 +50,7 @@ TASK_FIELDS = (
     "evidence_instructions",
     "duration_days",
     "subtasks",
+    "materials",
 )
 
 
@@ -80,6 +82,7 @@ def _normalize_code(value: str) -> str:
 def _snapshot(task: V2TemplateTask) -> dict[str, Any]:
     snapshot = {field: getattr(task, field) for field in TASK_FIELDS}
     snapshot["subtasks"] = list(snapshot["subtasks"] or [])
+    snapshot["materials"] = list(snapshot["materials"] or [])
     return snapshot
 
 
@@ -211,6 +214,7 @@ class TemplateTaskCommandService:
                 values = payload.model_dump(exclude={"revision_token"})
                 values["code"] = _normalize_code(values["code"])
                 values["title"] = values["title"].strip()
+                values["materials"] = clean_task_materials(self.db, values.get("materials") or [])
                 _validate_task(values, duration_days=version.duration_days)
                 self._require_unique(
                     version.id,
@@ -272,6 +276,11 @@ class TemplateTaskCommandService:
                     changes["title"] = changes["title"].strip()
                 if "subtasks" in changes and changes["subtasks"] is None:
                     changes.pop("subtasks")
+                if "materials" in changes:
+                    if changes["materials"] is None:
+                        changes.pop("materials")
+                    else:
+                        changes["materials"] = clean_task_materials(self.db, changes["materials"], keep=_snapshot(task)["materials"])
                 candidate = {**_snapshot(task), **changes}
                 if candidate == _snapshot(task):
                     raise _invalid_task(

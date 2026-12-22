@@ -13,11 +13,12 @@ const emptyHub = { vendor_feedback: [], vendors: [], contacts: [], categories: [
 import { CompanyModal, ProfileModal, VENDOR_COLUMNS, VendorRow } from "./components/CommunicationDirectory";
 import { VendorProfile, canSetVendorPicture } from "./components/VendorProfile";
 import { BlacklistModal, canBlacklist, canUnblacklist, isBlocked } from "./components/VendorBlacklist";
+import { sellsMaterial } from "./components/VendorMaterials";
 import { VendorCategoryManager, canManageCategories } from "./components/VendorCategoryManager";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50];
-// Type and blacklist status share one segmented control.
-const VIEW_OPTIONS = [["all", "All"], ["main", "Main"], ["sub", "Sub-vendors"], ["blacklisted", "Blacklisted"]];
+// Type, material suppliers and blacklist status share one segmented control.
+const VIEW_OPTIONS = [["all", "All"], ["main", "Main"], ["sub", "Sub-vendors"], ["materials", "Materials"], ["blacklisted", "Blacklisted"]];
 
 export function CommunicationHubPage({ user, action }) {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
@@ -118,7 +119,7 @@ export function CommunicationHubPage({ user, action }) {
     const categoryIds = data.getAll("category_ids");
     const firstCategory = hub.categories.find(item => item.id === categoryIds[0])?.name || "Other";
     const legacy = { name: data.get("name"), category: firstCategory, contact_person: data.get("contact_person"), phone: data.get("phone"), whatsapp: data.get("whatsapp") || null, notes: data.get("notes") || null };
-    const profile = { name: legacy.name, engagement_type: mode === "sub" ? "sub_vendor" : "main", parent_vendor_id: mode === "sub" ? data.get("main_contractor_id") : null, category_ids: categoryIds, email: data.get("email") || null, address: data.get("address") || null, gst_number: data.get("gst_number") || null, notes: legacy.notes };
+    const profile = { name: legacy.name, engagement_type: mode === "sub" ? "sub_vendor" : "main", parent_vendor_id: mode === "sub" ? data.get("main_contractor_id") : null, category_ids: categoryIds, email: data.get("email") || null, address: data.get("address") || null, gst_number: data.get("gst_number") || null, notes: legacy.notes, sells_material: data.get("sells_material") === "on" };
     const contact = { name: legacy.contact_person, designation: data.get("designation") || null, phone: legacy.phone, whatsapp: legacy.whatsapp, is_primary: true };
     await perform(async () => {
       if (!pendingCompanyRef.current) pendingCompanyRef.current = await vendorsApi.create(legacy);
@@ -161,7 +162,7 @@ export function CommunicationHubPage({ user, action }) {
   async function updateCompany(event, vendorId) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    await perform(() => communicationApi.updateContractor(vendorId, { name: data.get("name"), engagement_type: vendorById[vendorId]?.engagement_type || "main", category_ids: data.getAll("category_ids"), email: data.get("email") || null, address: data.get("address") || null, gst_number: data.get("gst_number") || null, notes: data.get("notes") || null }), "Vendor updated");
+    await perform(() => communicationApi.updateContractor(vendorId, { name: data.get("name"), engagement_type: vendorById[vendorId]?.engagement_type || "main", category_ids: data.getAll("category_ids"), email: data.get("email") || null, address: data.get("address") || null, gst_number: data.get("gst_number") || null, notes: data.get("notes") || null, sells_material: data.get("sells_material") === "on" }), "Vendor updated");
   }
   // Blacklist / remove from blacklist, with a reason (BlacklistModal).
   async function submitBlacklist(reason) {
@@ -192,7 +193,7 @@ export function CommunicationHubPage({ user, action }) {
     return text.includes(query.toLowerCase()) && (kind !== "blacklisted" || isBlocked(vendor)) && (!categoryId || vendor.category_ids?.includes(categoryId));
   };
   const projectMatches = vendor => { if (!projectId || projectVendorIds.has(vendor.id)) return true; if (vendor.engagement_type === "sub_vendor") return Boolean(vendor.parent_vendor_id && projectVendorIds.has(vendor.parent_vendor_id)); return false; };
-  const typeMatches = vendor => (kind === "main" ? vendor.engagement_type === "main" : kind === "sub" ? vendor.engagement_type !== "main" : true);
+  const typeMatches = vendor => (kind === "main" ? vendor.engagement_type === "main" : kind === "sub" ? vendor.engagement_type !== "main" : kind === "materials" ? sellsMaterial(vendor) : true);
 
   const filtered = useMemo(
     () => hub.vendors.filter(vendor => typeMatches(vendor) && projectMatches(vendor) && matches(vendor)),

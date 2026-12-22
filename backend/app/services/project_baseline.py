@@ -188,6 +188,11 @@ class ProjectBaselineService:
         from app.services.task_subtasks import copy_draft_subtasks_to_live_tasks
 
         copy_draft_subtasks_to_live_tasks(self.db, included_tasks, task_by_project_task_id)
+        # Materials the template lists for a task become draft orders for
+        # the PM / Supervisor to check and send (nothing reaches a vendor yet).
+        from app.services.materials import create_task_drafts
+
+        create_task_drafts(self.db, project, task_by_project_task_id, actor)
 
         for dependency in included_dependencies:
             predecessor = task_by_project_task_id.get(dependency.predecessor_project_task_id)

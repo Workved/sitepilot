@@ -93,6 +93,7 @@ class TemplateTaskSummary:
     validation_issues: list[str]
     reference_files: list[dict[str, Any]] = field(default_factory=list)
     subtasks: list[str] = field(default_factory=list)
+    materials: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -617,6 +618,7 @@ class TemplateRepository:
                     validation_issues=issues,
                     reference_files=references.get(task.id, []),
                     subtasks=list(task.subtasks or []),
+                    materials=list(task.materials or []),
                 )
             )
         return TemplateTaskPage(items=items, total=total, page=page, page_size=page_size)

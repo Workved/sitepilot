@@ -31,6 +31,8 @@ exercise; a real product would need a friendlier conversational UX):
         ACCEPT <assignment_ref>
         DECLINE <assignment_ref>
         CLARIFY <assignment_ref> <note...>
+        ORDERACCEPT <MO number>
+        ORDERDECLINE <MO number> <reason...>
 
     where <assignment_ref> is the first 8 hex characters of a
     `TaskVendorAssignment.id` UUID with dashes stripped (matched
@@ -166,6 +168,11 @@ from app.services.whatsapp_media import download_inbound_media
 from app.vendor_models import TaskVendorAssignment, V2Vendor, V2VendorContact
 
 VENDOR_COMMANDS = {"ACCEPT", "DECLINE", "CLARIFY"}
+# A vendor's answer to a material order (app/services/materials.py), sent by
+# the Accept / Decline buttons on `material_order_new` or typed.
+ORDER_COMMANDS = {"ORDERACCEPT": "accepted", "ORDERDECLINE": "declined"}
+# The vendor's answer to "delivery due tomorrow" (material_delivery_tomorrow).
+DELIVERY_COMMANDS = {"ORDERCONFIRM": "confirmed", "ORDERDELAY": "delayed"}
 EMPLOYEE_COMMAND = "STATUS"
 # U6: GATEACCEPT/GATEDECLINE are the WhatsApp analogue of a portal gate
 # acknowledgement (ProjectGateAcknowledgementService, U5) - employee-identity
@@ -360,7 +367,7 @@ class InboundMessageService:
         parts = message_text.split()
         keyword = parts[0].upper() if parts else ""
 
-        if keyword in VENDOR_COMMANDS:
+        if keyword in VENDOR_COMMANDS or keyword in ORDER_COMMANDS or keyword in DELIVERY_COMMANDS:
             return self._save(
                 provider_message_id, sender_phone, message_text, "employee", employee.id,
                 "rejected", "This command is not available for your identity type.",
@@ -966,6 +973,10 @@ class InboundMessageService:
 
         if keyword in EMPLOYEE_COMMANDS:
             return done("rejected", "This command is not available for your identity type.", "not_understood")
+        if keyword in DELIVERY_COMMANDS and len(parts) >= 2:
+            return self._handle_delivery_command(provider_message_id, vendor_contact, keyword, parts, done)
+        if keyword in ORDER_COMMANDS and len(parts) >= 2:
+            return self._handle_order_command(provider_message_id, vendor_contact, keyword, parts, done)
         if keyword not in VENDOR_COMMANDS or len(parts) < 2:
             return done("rejected", "Unrecognized command.", "not_understood")
 
@@ -1025,6 +1036,63 @@ class InboundMessageService:
             idempotency_key=f"task.vendor_responded:{provider_message_id}",
         )
         return done("processed", None, _REPLY_BY_RESPONSE[response], job_payload)
+
+    def _handle_order_command(self, provider_message_id: str, vendor_contact: V2VendorContact, keyword: str, parts: list[str], done):
+        """ORDERACCEPT / ORDERDECLINE <MO number> [reason]: the vendor's
+        answer to a material order, recorded through the same
+        `MaterialService.record_response` a staff member's in-app answer uses."""
+        from app.services.materials import STATUS_LABELS, MaterialService, date_label, resolve_order_by_ref
+
+        ref = parts[1]
+        order = resolve_order_by_ref(self.db, ref)
+        if order is None or order.vendor_id != vendor_contact.vendor_id:
+            # Same answer for another vendor's order: never confirm it exists.
+            return done("rejected", "No order of this vendor matched this number.", "order_not_found", {"ref": ref})
+        order_payload = {
+            "project_id": str(order.project_id), "order_ref": order.code,
+            "delivery_date_label": date_label(order.delivery_date),
+            "order_status_label": STATUS_LABELS[order.status].lower(),
+        }
+        if order.status != "sent":
+            return done("rejected", f"Order is already {order.status}.", "order_already_answered", order_payload)
+        response = ORDER_COMMANDS[keyword]
+        note = " ".join(parts[2:]) or None
+        try:
+            MaterialService(self.db).record_response(
+                order, response, None, channel=self._inbound_channel, note=note, vendor_contact=vendor_contact,
+                idempotency_key=f"material_order.vendor_responded:{provider_message_id}",
+            )
+        except HTTPException as exc:
+            self.db.rollback()
+            return done("rejected", str(exc.detail), "not_recorded", order_payload)
+        return done("processed", None, f"order_{response}", order_payload)
+
+    def _handle_delivery_command(self, provider_message_id: str, vendor_contact: V2VendorContact, keyword: str, parts: list[str], done):
+        """ORDERCONFIRM / ORDERDELAY <MO number> [note]: the vendor's answer
+        to the day-before delivery reminder."""
+        from app.services.materials import DATE_CHANGE_STATUSES, STATUS_LABELS, MaterialService, date_label, resolve_order_by_ref
+
+        ref = parts[1]
+        order = resolve_order_by_ref(self.db, ref)
+        if order is None or order.vendor_id != vendor_contact.vendor_id:
+            return done("rejected", "No order of this vendor matched this number.", "order_not_found", {"ref": ref})
+        order_payload = {
+            "project_id": str(order.project_id), "order_ref": order.code,
+            "delivery_date_label": date_label(order.delivery_date),
+            "order_status_label": STATUS_LABELS[order.status].lower(),
+        }
+        if order.status not in DATE_CHANGE_STATUSES:
+            return done("rejected", f"Order is already {order.status}.", "order_already_answered", order_payload)
+        reply = DELIVERY_COMMANDS[keyword]
+        try:
+            MaterialService(self.db).record_delivery_reply(
+                order, reply, vendor_contact, channel=self._inbound_channel, note=" ".join(parts[2:]) or None,
+                idempotency_key=f"material_order.delivery_reply:{provider_message_id}",
+            )
+        except HTTPException as exc:
+            self.db.rollback()
+            return done("rejected", str(exc.detail), "not_recorded", order_payload)
+        return done("processed", None, f"order_delivery_{reply}", order_payload)
 
     def _emit_vendor_reply(
         self, provider_message_id: str, vendor_contact: V2VendorContact, reply: str, payload: dict,

@@ -147,6 +147,10 @@ class V2TemplateTask(Base):
     # titles. Projects copy them as a checklist each task's team ticks off;
     # the task can't be submitted or completed until every one is done.
     subtasks: Mapped[list] = mapped_column(JSON().with_variant(JSONB, "postgresql"), nullable=False, default=list, server_default="[]")
+    # Materials the task needs: [{"material_id", "quantity", "vendor_id"}]
+    # (strings; vendor_id may be null = the material's usual vendor). At
+    # activation they become draft orders (app.services.materials).
+    materials: Mapped[list] = mapped_column(JSON().with_variant(JSONB, "postgresql"), nullable=False, default=list, server_default="[]")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 

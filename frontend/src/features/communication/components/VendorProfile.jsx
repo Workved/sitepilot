@@ -9,6 +9,7 @@ import { AvatarPicker } from "../../profile/AvatarPicker";
 import { PersonAvatar } from "../../profile/PersonAvatar";
 import { ContactWorkSummary } from "./ContactWorkSummary";
 import { BlacklistBanner, BlacklistPill, canBlacklist, canUnblacklist, isBlocked } from "./VendorBlacklist";
+import { MaterialPill } from "./VendorMaterials";
 import { VendorWorkHistory } from "./VendorWorkHistory";
 import { RatingSummary, summarizeFeedback } from "../vendorFeedback";
 
@@ -182,6 +183,7 @@ export function VendorProfile({
                 : isMain ? <span>Main vendor</span>
                 : <span>Sub-vendor of {parentVendor ? <button type="button" onClick={() => selectVendor(parentVendor.id)} className="text-blue-700 hover:text-blue-900">{parentVendor.name}</button> : "an approved parent"}</span>}
               <BlacklistPill vendor={vendor}/>
+              <MaterialPill vendor={vendor}/>
             </p>
             {trades.length > 0 && <div className="mt-2.5 flex flex-wrap gap-1.5">{trades.map(trade => <span key={trade} className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{trade}</span>)}</div>}
             {rating.count > 0 && <p className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1" aria-label="Vendor rating">

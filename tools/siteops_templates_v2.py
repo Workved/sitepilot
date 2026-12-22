@@ -54,6 +54,7 @@ LINKS = {
     "task": APP + "?tab=execution&project={{1}}",
     "approval": APP + "?tab=execution&pane=approvals&project={{1}}",
     "project": APP + "?tab=projects&project={{1}}",
+    "materials": APP + "?tab=materials&project={{1}}",
 }
 
 
@@ -313,6 +314,85 @@ TEMPLATES: list[Template] = [
         ("due tomorrow", "Fire NOC", "25 Dec 2026", "Neha Singh"),
         ("due tomorrow / overdue / escalated", "Approval name", "Due date", "Assignee"),
         link="approval",
+    ),
+    # ---- material orders (Materials tab) --------------------------------
+    Template(
+        "material_order_new", "Vendor primary contact", "material_order.placed",
+        "📦 New material order",
+        "Order: {{1}}\nDeliver on: {{2}}\nSite: {{3}}\nItems ({{4}}): {{5}}\nSite contact: {{6}}\nNote: {{7}}\n\n"
+        "Please accept or decline this order.",
+        ("MO1042", "24 Dec 2026", "Sector 62, Noida", "2", "Cement (OPC 53) - 50 bag; Sand - 2 brass",
+         "Ravi Kumar, +91 98100 12345", "Deliver before 10 AM"),
+        ("Order number", "Delivery date", "Site address", "Number of items", "Items and quantities",
+         "Supervisor name and phone", "Order note (or -)"),
+        quick_replies=("Accept", "Decline"),
+    ),
+    Template(
+        "material_order_cancelled", "Vendor primary contact", "material_order.cancelled",
+        "❎ Material order cancelled",
+        "Order: {{1}}\nWas due on: {{2}}\nReason: {{3}}\nSite contact: {{4}}\n\n"
+        "Please don't deliver this order. Call the site contact if you have questions.",
+        ("MO1042", "24 Dec 2026", "Ordered from another vendor", "Ravi Kumar, +91 98100 12345"),
+        ("Order number", "Delivery date", "Reason", "Supervisor name and phone"),
+    ),
+    Template(
+        "material_order_response", "PM, Supervisor", "material_order.vendor_responded",
+        "📦 Vendor answered a material order",
+        "Order: {{1}}\nVendor: {{2}}\nAnswer: {{3}}\nNote: {{4}}\n\n"
+        "Open the order in SiteOps to see the details.",
+        ("MO1042", "Shree Cement Traders (Mukesh)", "Order accepted", "-"),
+        ("Order number", "Vendor (contact)", "Order accepted / declined", "Vendor's note (or -)"),
+        link="materials",
+    ),
+    # Reminders around material orders (lead time, delivery day, task moves).
+    Template(
+        "material_draft_reminder", "PM, Supervisor", "material_order.draft_due",
+        "⏰ Material order not sent yet",
+        "Order: {{1}}\nFor task: {{2}}\nTask starts: {{3}}\nVendor: {{4}}\nItems ({{5}}): {{6}}\n\n"
+        "The vendor usually needs {{7}} days' notice. Please check this draft and send it today.",
+        ("MO1044", "T004 Floor screed", "29 Dec 2026", "Shree Cement Traders", "2",
+         "Cement (OPC 53) - 50 bag; Sand - 2 brass", "3"),
+        ("Order number", "Task code and name", "Task start date", "Vendor (or Not picked yet)", "Number of items",
+         "Items and quantities", "Days' notice the vendor needs"),
+        link="materials",
+    ),
+    Template(
+        "material_delivery_tomorrow", "Vendor primary contact", "material_order.delivery_reminder",
+        "🚚 Material delivery due tomorrow",
+        "Order: {{1}}\nDeliver on: {{2}}\nSite: {{3}}\nItems ({{4}}): {{5}}\nSite contact: {{6}}\n\n"
+        "Please confirm that you will deliver on time.",
+        ("MO1042", "24 Dec 2026", "Sector 62, Noida", "2", "Cement (OPC 53) - 50 bag; Sand - 2 brass",
+         "Ravi Kumar, +91 98100 12345"),
+        ("Order number", "Delivery date", "Site address", "Number of items", "Items and quantities",
+         "Supervisor name and phone"),
+        quick_replies=("Will deliver", "Can't deliver"),
+    ),
+    Template(
+        "material_order_changed", "Vendor primary contact", "material_order.changed",
+        "✏️ Material order changed",
+        "Order: {{1}}\nWhat changed: {{2}}\nBefore: {{3}}\nNow: {{4}}\nSite contact: {{5}}\n\n"
+        "Please accept or decline the changed order.",
+        ("MO1042", "Delivery date", "24 Dec 2026", "27 Dec 2026", "Ravi Kumar, +91 98100 12345"),
+        ("Order number", "What changed", "Before", "Now", "Supervisor name and phone"),
+        quick_replies=("Accept", "Decline"),
+    ),
+    Template(
+        "material_task_moved", "PM, Supervisor", "material_order.task_moved",
+        "📅 Task moved: check its material order",
+        "Order: {{1}}\nVendor: {{2}}\nTask: {{3}}\nTask now starts: {{4}}\nDelivery is still on: {{5}}\n\n"
+        "Open the order to move the delivery date, or keep it as it is.",
+        ("MO1042", "Shree Cement Traders", "T004 Floor screed", "3 Jan 2027", "29 Dec 2026"),
+        ("Order number", "Vendor", "Task code and name", "New task start date", "Current delivery date"),
+        link="materials",
+    ),
+    Template(
+        "material_delivery_check", "Supervisor, PM", "material_order.delivery_overdue",
+        "❓ Has the material arrived?",
+        "Order: {{1}}\nVendor: {{2}}\nWas due on: {{3}}\nItems ({{4}}): {{5}}\n\n"
+        "If it has arrived, mark it delivered in SiteOps. If not, please call the vendor.",
+        ("MO1042", "Shree Cement Traders (Mukesh)", "24 Dec 2026", "2", "Cement (OPC 53) - 50 bag; Sand - 2 brass"),
+        ("Order number", "Vendor (contact)", "Delivery date", "Number of items", "Items and quantities"),
+        link="materials",
     ),
     # ---- project and people ----------------------------------------------
     Template(

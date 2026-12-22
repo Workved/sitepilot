@@ -3,6 +3,7 @@ import { AdminProjectsOverview } from "../admin/AdminProjectsOverview";
 import { CommunicationPage } from "../broadcasts/CommunicationPage";
 import { CommunicationHubPage } from "../communication/CommunicationHubPage";
 import { ExecutionPage } from "../execution/ExecutionPage";
+import { MaterialsPage } from "../materials/MaterialsPage";
 import { OverviewPage } from "../overview/OverviewPage";
 import { ProjectsPage } from "../projects/ProjectsPage";
 import { TemplatesPage } from "../templates/TemplatesPage";
@@ -14,6 +15,7 @@ const TAB_COMPONENTS = {
   admin_overview: AdminProjectsOverview,
   templates: TemplatesPage,
   execution: ExecutionPage,
+  materials: MaterialsPage,
   communication: CommunicationHubPage,
   broadcasts: CommunicationPage,
   users: UsersPage,

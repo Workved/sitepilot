@@ -223,7 +223,10 @@ export function AppLayout({ user, tabs, activeTab, onTabChange, onLogout, onRefr
       <DesktopRail tabs={tabs} activeTab={activeTab} onTabChange={onTabChange} onLogout={onLogout} />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar title={activeLabel} tabs={tabs} onTabChange={onTabChange} user={user} onLogout={onLogout} onRefresh={onRefresh} onAction={onAction} />
-        <main className={`min-w-0 max-w-full flex-1 overflow-x-hidden bg-[#fbfbfc] px-3 pb-28 pt-4 sm:px-5 sm:pt-5 lg:px-7 lg:pb-8 lg:pt-6 tab-${activeTab}`}>
+        {/* overflow-x-clip, not -hidden: "hidden" turns <main> into a scroll
+            container, which stops sticky side panels (e.g. Materials' order
+            panel) from staying in view as the page scrolls. */}
+        <main className={`min-w-0 max-w-full flex-1 overflow-x-clip bg-[#fbfbfc] px-3 pb-28 pt-4 sm:px-5 sm:pt-5 lg:px-7 lg:pb-8 lg:pt-6 tab-${activeTab}`}>
           {children}
         </main>
       </div>

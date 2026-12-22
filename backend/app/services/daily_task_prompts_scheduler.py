@@ -20,6 +20,7 @@ from app.config import settings
 from app.database import SessionLocal
 from app.services.admin_daily_digest import AdminDailyDigestService
 from app.services.escalation import EscalationService
+from app.services.material_reminders import MaterialReminderService
 from app.services.task_reminders import TaskReminderService
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,8 @@ def run_daily_task_prompts_pass() -> int:
             ("sweep_task_escalations", lambda: escalation.sweep_task_escalations(now)),
             # the 5 PM IST urgent digest for Admins/Super Admins.
             ("admin_daily_digest", lambda: AdminDailyDigestService(db).send_due(now)),
+            # material orders: draft not sent, delivery tomorrow, not arrived.
+            ("material_reminders", lambda: MaterialReminderService(db).send_due(now)),
         ):
             try:
                 processed += len(call())

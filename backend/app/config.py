@@ -79,6 +79,12 @@ class Settings(BaseSettings):
     # on it (`target_set` template, WHATSAPP_TEMPLATES.md #10). Off until Meta
     # approves the template.
     target_whatsapp_enabled: bool = False
+    # Material orders: WhatsApp the vendor its order (with Accept / Decline)
+    # and a cancellation, and tell the project's PM and Supervisor the
+    # vendor's answer (templates material_order_new / _cancelled / _response
+    # in tools/siteops_templates_v2.py). Off until Meta approves them - while
+    # off nothing is emitted, and staff record the vendor's answer in the app.
+    material_order_whatsapp_enabled: bool = False
     # Welcome messages for new staff and vendor contacts (`siteops_welcome_*`
     # templates, WHATSAPP_TEMPLATES.md #11-#13). Off until Meta approves them -
     # while off, nothing is emitted, so no welcome is sent late in bulk.
