@@ -52,6 +52,13 @@ export function MaterialsPage() {
     });
   }
 
+  // Materials moved into another category together (Directory, Admin / PM).
+  function materialsMoved(ids, categoryId) {
+    const moved = new Set(ids);
+    setState(current => ({ ...current, directory: { ...current.directory,
+      materials: current.directory.materials.map(item => moved.has(item.id) ? { ...item, category_id: categoryId } : item) } }));
+  }
+
   // Categories come back whole after every change. A removed category's
   // materials moved up a level on the server, so reload them too.
   function categoriesChanged(categories) {
@@ -76,7 +83,7 @@ export function MaterialsPage() {
     : state.error || !state.directory ? <p role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{state.error || t("load_error")}</p>
     : view === "order" ? <OrderMaterial directory={state.directory} t={t} language={language} desktop={desktop} onPlaced={() => setOrdersKey(key => key + 1)} onSeeOrders={() => go("orders")} onGoToDirectory={() => go("directory")}/>
     : view === "orders" ? <OrdersList t={t} language={language} desktop={desktop} projects={state.directory.order_projects} vendors={state.directory.vendors} today={state.directory.today} refreshKey={ordersKey}/>
-    : <MaterialDirectory directory={state.directory} t={t} desktop={desktop} onChanged={materialSaved} onCategoriesChanged={categoriesChanged}/>;
+    : <MaterialDirectory directory={state.directory} t={t} desktop={desktop} onChanged={materialSaved} onCategoriesChanged={categoriesChanged} onMoved={materialsMoved}/>;
 
   // Desktop: the app bar already says "Materials", so just the tabs, in English.
   if (desktop) {

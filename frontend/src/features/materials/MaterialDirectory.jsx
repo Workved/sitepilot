@@ -3,8 +3,8 @@ import { Eye, EyeOff, FolderTree, Package, Pencil, Plus, Search, X } from "lucid
 import { Button, EmptyState, Modal, Pill } from "../../components/ui";
 import { cn } from "../../utils/cn";
 import { materialsApi } from "../../api/materialsApi";
-import { addSizes, categoryAndBelow, categoryCounts, categoryIndex, categoryLabel, matchesSearch, sectionsFor } from "./cart";
-import { CategoryChips, CategorySelect, ManageCategories } from "./Categories";
+import { addSizes, categoryAndBelow, categoryCounts, categoryIndex, categoryLabel, matchesSearch, sectionsFor, specWithoutSizes } from "./cart";
+import { CategoryPicker, CategorySelect, Limited, ManageCategories } from "./Categories";
 import { MaterialThumb, PhotoPicker, PhotoViewer, savePhotos } from "./MaterialPhotos";
 
 const inputClass = "h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-[15px] text-slate-950 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10";
@@ -125,12 +125,22 @@ function Actions({ material, t, onEdit, onToggle }) {
   </div>;
 }
 
-export function MaterialDirectory({ directory, t, desktop, onChanged, onCategoriesChanged }) {
+function Tick({ checked, onChange, label, indeterminate }) {
+  return <input type="checkbox" aria-label={label} checked={checked} ref={node => { if (node) node.indeterminate = Boolean(indeterminate); }}
+    onChange={event => onChange(event.target.checked)} className="size-[18px] shrink-0 cursor-pointer rounded accent-slate-950"/>;
+}
+
+export function MaterialDirectory({ directory, t, desktop, onChanged, onCategoriesChanged, onMoved }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [editing, setEditing] = useState(null); // null | "new" | material
   const [viewing, setViewing] = useState(null);
   const [managing, setManaging] = useState(false);
+  // Admin / PM: materials ticked to move into a category together.
+  const [picked, setPicked] = useState(() => new Set());
+  const [target, setTarget] = useState(null);
+  const [moving, setMoving] = useState(false);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const vendorsById = useMemo(() => Object.fromEntries(directory.vendors.map(v => [v.id, v])), [directory.vendors]);
   const index = useMemo(() => categoryIndex(directory.categories), [directory.categories]);
@@ -140,9 +150,30 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
   const inCategory = selected ? categoryAndBelow(index, selected) : null;
   const shown = directory.materials.filter(material => (!inCategory || inCategory.has(material.category_id)) && matchesSearch(material, query, categoryLabel(index, material.category_id)));
   const sections = sectionsFor(index, shown, selected);
-  const sectioned = sections.length > 1 || Boolean(sections[0]?.id);
+  // Headings only when there is more than one shelf; the breadcrumb names a single one.
+  const sectioned = sections.length > 1;
   const vendorNames = material => material.vendor_ids.map(id => vendorsById[id]?.name).filter(Boolean).join(", ");
   const manage = directory.can_manage;
+  const cols = manage ? 7 : 5;
+  const pick = (id, on) => setPicked(current => { const next = new Set(current); on ? next.add(id) : next.delete(id); return next; });
+  const pickedShown = shown.filter(material => picked.has(material.id)).length;
+  const pickAll = on => setPicked(current => { const next = new Set(current); shown.forEach(material => (on ? next.add(material.id) : next.delete(material.id))); return next; });
+
+  async function moveSelected() {
+    const ids = [...picked];
+    setMoving(true);
+    setError("");
+    try {
+      await materialsApi.moveMaterials(ids, target);
+      onMoved(ids, target);
+      setNotice(t("moved_count", { count: ids.length, name: target ? categoryLabel(index, target) : t("no_category") }));
+      setPicked(new Set());
+    } catch (caught) {
+      setError(caught?.message || "Couldn't move.");
+    } finally {
+      setMoving(false);
+    }
+  }
 
   async function toggleHidden(material) {
     setError("");
@@ -155,7 +186,7 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
       <span className={cn("text-[15px]", material.active ? "text-slate-950" : "text-slate-500")}>{material.name}</span>
       {!material.active && <Pill tone="gray" className="normal-case">{t("hidden")}</Pill>}
     </div>
-    {material.specification && <p className="truncate text-[13px] text-slate-500">{material.specification}</p>}
+    {specWithoutSizes(material) && <p className="truncate text-[13px] text-slate-500">{specWithoutSizes(material)}</p>}
     {material.variants?.length > 0 && <p className="mt-0.5 line-clamp-2 text-[12px] text-slate-500"><span className="text-slate-700">{t("sizes_count", { count: material.variants.length })}:</span> {material.variants.join(" · ")}</p>}
   </div>;
   const sectionHeading = section => (section.id ? [section.group, section.label].filter(Boolean).join(" › ") : t("uncategorised"));
@@ -173,9 +204,12 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
         <Button onClick={() => setEditing("new")}><Plus size={17}/>{t("add_material")}</Button>
       </div>
     </div>
-    <CategoryChips index={index} counts={counts} selected={selected} onSelect={setCategory} t={t} desktop={desktop} showEmpty={manage} total={directory.materials.length}/>
+    <CategoryPicker index={index} counts={counts} selected={selected} onSelect={setCategory} t={t} desktop={desktop} showEmpty={manage} total={directory.materials.length}/>
     {!desktop && <p className="-mt-2 text-[13px] text-slate-500">{t("materials_count", { count: directory.materials.length })}</p>}
     {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">{error}</p>}
+    {notice && <p role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-800">
+      <span className="flex-1">{notice}</span><button type="button" onClick={() => setNotice("")} aria-label={t("close")} className="text-emerald-700 hover:text-emerald-950"><X size={15}/></button>
+    </p>}
 
     {directory.materials.length === 0
       ? <EmptyState icon={<Package size={20} aria-hidden="true"/>} title={t("no_materials")} description={t("no_materials_hint")} action={<Button onClick={() => setEditing("new")}><Plus size={17}/>{t("add_material")}</Button>}/>
@@ -184,6 +218,8 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
             <table className="w-full text-sm">
               <thead className="border-b border-line bg-slate-50/70 text-left text-[12px] uppercase tracking-[0.04em] text-slate-500">
                 <tr>
+                  {manage && <th className="w-10 py-3 pl-4"><Tick label={t("select_all_shown", { count: shown.length })} checked={shown.length > 0 && pickedShown === shown.length}
+                    indeterminate={pickedShown > 0 && pickedShown < shown.length} onChange={pickAll}/></th>}
                   <th className="px-4 py-3 font-medium">{t("col_material")}</th>
                   <th className="px-3 py-3 font-medium">{t("col_unit")}</th>
                   <th className="px-3 py-3 font-medium">{t("col_category")}</th>
@@ -193,8 +229,10 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
                 </tr>
               </thead>
               {sections.map(section => <tbody key={section.id || "other"} className="divide-y divide-line border-b border-line last:border-b-0">
-                {sectioned && <tr className="bg-slate-50/70"><th colSpan={manage ? 6 : 5} scope="colgroup" className="px-4 py-2 text-left text-[13px] font-medium text-slate-700">{sectionHeading(section)} <span className="font-normal text-slate-400">{section.materials.length}</span></th></tr>}
-                {section.materials.map(material => <tr key={material.id} className={cn("align-middle hover:bg-slate-50/60", !material.active && "bg-slate-50/80")}>
+                {sectioned && <tr className="bg-slate-50/70"><th colSpan={cols} scope="colgroup" className="px-4 py-2 text-left text-[13px] font-medium text-slate-700">{sectionHeading(section)} <span className="font-normal text-slate-400">{section.materials.length}</span></th></tr>}
+                <Limited key={`${selected}|${query}`} items={section.materials} t={t}>{(visible, more) => <>
+                {visible.map(material => <tr key={material.id} className={cn("align-middle hover:bg-slate-50/60", !material.active && "bg-slate-50/80", picked.has(material.id) && "bg-blue-50/60 hover:bg-blue-50/60")}>
+                  {manage && <td className="py-3 pl-4"><Tick label={t("select_material", { name: material.name })} checked={picked.has(material.id)} onChange={on => pick(material.id, on)}/></td>}
                   <td className="px-4 py-3"><div className="flex items-center gap-3"><Thumb material={material} t={t} onView={setViewing} className="size-12"/>{name(material)}</div></td>
                   <td className="px-3 py-3 text-slate-700">{material.unit}</td>
                   <td className="px-3 py-3 text-slate-700">{material.category_id && index.byId[material.category_id] ? categoryLabel(index, material.category_id) : <span className="text-slate-400">—</span>}</td>
@@ -202,15 +240,18 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
                   <td className="max-w-[260px] px-3 py-3 text-slate-700">{vendorNames(material) || <span className="text-slate-400">{t("vendors_none")}</span>}</td>
                   {manage && <td className="px-4 py-3"><Actions material={material} t={t} onEdit={setEditing} onToggle={toggleHidden}/></td>}
                 </tr>)}
+                {more && <tr><td colSpan={cols} className="p-0">{more}</td></tr>}
+                </>}</Limited>
               </tbody>)}
-              {shown.length === 0 && <tbody><tr><td colSpan={manage ? 6 : 5} className="px-4 py-10 text-center text-slate-500">{t("no_match")}</td></tr></tbody>}
+              {shown.length === 0 && <tbody><tr><td colSpan={cols} className="px-4 py-10 text-center text-slate-500">{t("no_match")}</td></tr></tbody>}
             </table>
           </div>
         : <div className="grid gap-4">
             {sections.map(section => <section key={section.id || "other"} className="grid gap-1.5" aria-label={sectioned ? sectionHeading(section) : undefined}>
               {sectioned && <h3 className="px-1 text-[13px] text-slate-700">{sectionHeading(section)} <span className="text-slate-400">{section.materials.length}</span></h3>}
-              <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-white">
-                {section.materials.map(material => <li key={material.id} className={cn("flex items-start gap-3 px-4 py-3", !material.active && "bg-slate-50")}>
+              <Limited key={`${selected}|${query}`} items={section.materials} t={t}>{(visible, more) => <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-white">
+                {visible.map(material => <li key={material.id} className={cn("flex items-start gap-3 px-4 py-3", !material.active && "bg-slate-50", picked.has(material.id) && "bg-blue-50/60")}>
+                  {manage && <span className="pt-4"><Tick label={t("select_material", { name: material.name })} checked={picked.has(material.id)} onChange={on => pick(material.id, on)}/></span>}
                   <Thumb material={material} t={t} onView={setViewing} className="size-14"/>
                   <div className="min-w-0 flex-1">
                     {name(material)}
@@ -219,10 +260,20 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
                   </div>
                   {manage && <Actions material={material} t={t} onEdit={setEditing} onToggle={toggleHidden}/>}
                 </li>)}
-              </ul>
+                {more && <li>{more}</li>}
+              </ul>}</Limited>
             </section>)}
             {shown.length === 0 && <p className="rounded-2xl border border-line bg-white px-4 py-6 text-center text-sm text-slate-500">{t("no_match")}</p>}
           </div>}
+
+    {manage && picked.size > 0 && <div className={cn("sticky z-20 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-white/95 p-3 shadow-[0_10px_30px_rgba(21,23,26,.14)] backdrop-blur",
+      desktop ? "bottom-4" : "bottom-[calc(5.5rem+env(safe-area-inset-bottom))]")} role="region" aria-label={t("selected_count", { count: picked.size })}>
+      <span className="rounded-full bg-slate-950 px-2.5 py-1 text-[13px] text-white">{t("selected_count", { count: picked.size })}</span>
+      <span className="text-[13px] text-slate-600">{t("move_to")}</span>
+      <CategorySelect categories={directory.categories} value={target} onChange={setTarget} t={t} label={t("move_to")} className="h-10 min-w-[220px] flex-1 text-sm sm:max-w-sm"/>
+      <Button onClick={moveSelected} loading={moving}>{t("move_selected")}</Button>
+      <Button variant="ghost" onClick={() => setPicked(new Set())}>{t("clear_selection")}</Button>
+    </div>}
 
     {editing && <MaterialForm material={editing === "new" ? null : editing} directory={directory} t={t} onClose={() => setEditing(null)}
       onSaved={(saved, photoError) => { setEditing(null); setError(photoError); onChanged(saved); }}/>}

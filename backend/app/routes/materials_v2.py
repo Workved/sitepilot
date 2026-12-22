@@ -15,6 +15,7 @@ from app.schemas.materials import (
     CategoryCreateIn,
     CategoryUpdateIn,
     DeliveryDateIn, DraftUpdateIn,
+    MaterialsMoveIn,
     MaterialCreateIn,
     MaterialUpdateIn,
     OrderCancelIn,
@@ -44,6 +45,12 @@ def add_material(payload: MaterialCreateIn, actor: User = Depends(current_user),
 def update_material(material_id: uuid.UUID, payload: MaterialUpdateIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
     # Only the fields actually sent change.
     return MaterialService(db).update_material(material_id, actor, payload.model_dump(exclude_unset=True))
+
+
+@router.post("/materials/move")
+def move_materials(payload: MaterialsMoveIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Admin / PM: put many materials in one category at once."""
+    return MaterialService(db).move_materials(actor, payload.material_ids, payload.category_id)
 
 
 @router.post("/material-categories", status_code=201)

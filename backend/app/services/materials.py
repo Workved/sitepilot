@@ -582,6 +582,22 @@ class MaterialService:
         self.db.commit()
         return {"categories": self._categories_out()}
 
+    def move_materials(self, actor: User, material_ids: list[uuid.UUID], category_id) -> dict:
+        """Put several materials in one category (or none) at once."""
+        self._require_category_manager(actor)
+        target = self._category_id(category_id)
+        ids = list(dict.fromkeys(material_ids))
+        materials = self.db.scalars(select(Material).where(Material.id.in_(ids or [uuid.uuid4()]))).all()
+        if len(materials) != len(ids):
+            raise HTTPException(404, "A material is no longer in the directory.")
+        for material in materials:
+            material.category_id = target
+        name = self.db.get(MaterialCategory, target).name if target else "no category"
+        self._audit(actor, "MATERIALS_MOVED", "material_category", target or uuid.UUID(int=0),
+                    f"{len(materials)} materials moved to {name}", after={"material_ids": [str(m.id) for m in materials]})
+        self.db.commit()
+        return {"moved": len(materials), "category_id": str(target) if target else None}
+
     def _commit_category(self, name: str) -> None:
         try:
             self.db.commit()

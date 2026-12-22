@@ -71,6 +71,15 @@ export function matchesSearch(material, query, categoryText = "") {
   return words.every(word => text.includes(word));
 }
 
+// The specification without the sizes already shown as chips: "GI / 1 inch /
+// 1.5 inch" with sizes 1 inch and 1.5 inch reads "GI".
+export function specWithoutSizes(material) {
+  const spec = (material.specification || "").trim();
+  const sizes = new Set((material.variants || []).map(size => size.toLowerCase().replace(/\s+/g, " ")));
+  if (!spec || !sizes.size) return spec;
+  return spec.split(/\s+\/\s+|\s*,\s*/).filter(part => part && !sizes.has(part.toLowerCase().replace(/\s+/g, " "))).join(" / ");
+}
+
 export const lineKey = (materialId, variant) => `${materialId}|${(variant || "").toLowerCase()}`;
 
 // "Conduit · 25 mm": what a cart line or an order item is called.

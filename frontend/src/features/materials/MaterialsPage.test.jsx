@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../api/materialsApi", () => ({
-  materialsApi: { addCategory: vi.fn(), updateCategory: vi.fn(), deleteCategory: vi.fn(), changeDeliveryDate: vi.fn(), updateDraft: vi.fn(), sendDraft: vi.fn(), discardDraft: vi.fn(), addImage: vi.fn(), removeImage: vi.fn(), image: vi.fn(), directory: vi.fn(), placeOrder: vi.fn(), orders: vi.fn(), addMaterial: vi.fn(), updateMaterial: vi.fn(), recordDelivery: vi.fn(), cancelOrder: vi.fn(), recordResponse: vi.fn() },
+  materialsApi: { moveMaterials: vi.fn(), addCategory: vi.fn(), updateCategory: vi.fn(), deleteCategory: vi.fn(), changeDeliveryDate: vi.fn(), updateDraft: vi.fn(), sendDraft: vi.fn(), discardDraft: vi.fn(), addImage: vi.fn(), removeImage: vi.fn(), image: vi.fn(), directory: vi.fn(), placeOrder: vi.fn(), orders: vi.fn(), addMaterial: vi.fn(), updateMaterial: vi.fn(), recordDelivery: vi.fn(), cancelOrder: vi.fn(), recordResponse: vi.fn() },
 }));
 
 import { materialsApi } from "../../api/materialsApi";
@@ -294,10 +294,15 @@ describe("Materials: categories and sizes", () => {
     expect(screen.getByRole("region", { name: "Containment & routing › Conduits & Sleeves" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Plumbing/ })).not.toBeInTheDocument();
 
-    const chips = () => within(screen.getByRole("group", { name: "Category" }));
-    fireEvent.click(chips().getByRole("button", { name: "Electrical 2" }));
-    fireEvent.click(chips().getByRole("button", { name: "Containment & routing 1" }));
-    expect(chips().getByRole("button", { name: "Conduits & Sleeves 1" })).toBeInTheDocument();
+    // A trade opens a menu of its stages and product families.
+    fireEvent.click(within(screen.getByRole("group", { name: "Category" })).getByRole("button", { name: "Electrical 2" }));
+    const menu = screen.getByRole("dialog");
+    expect(within(menu).getByRole("button", { name: "Conduits & Sleeves 1" })).toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole("button", { name: "Containment & routing 1" }));
+    // Where you are, each step clickable to go back up.
+    const crumbs = screen.getByRole("navigation", { name: "Showing" });
+    expect(within(crumbs).getByRole("button", { name: "Electrical" })).toBeInTheDocument();
+    expect(within(crumbs).getByText("Containment & routing")).toBeInTheDocument();
     expect(screen.queryByText("Single-Pole MCB")).not.toBeInTheDocument();
     expect(screen.getByText("Conduit")).toBeInTheDocument();
 
@@ -362,9 +367,25 @@ describe("Materials: categories and sizes", () => {
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "New sub-category in Plumbing" }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "New sub-category in Plumbing" }), { target: { value: "Pipes" } });
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "New sub-category in Plumbing" }).at(-1));
+    fireEvent.submit(within(dialog).getByRole("textbox", { name: "New sub-category in Plumbing" }).closest("form"));
     await waitFor(() => expect(materialsApi.addCategory).toHaveBeenCalledWith({ name: "Pipes", parent_id: "c-plumbing" }));
     expect(await within(dialog).findByText("Pipes")).toBeInTheDocument();
+  });
+
+  it("moves many materials into a category at once", async () => {
+    materialsApi.directory.mockResolvedValue(electrical);
+    materialsApi.moveMaterials.mockResolvedValue({ moved: 2, category_id: "c-plumbing" });
+    window.history.replaceState({}, "", "/?tab=materials&view=directory");
+    onDesktop();
+    render(<MaterialsPage/>);
+    fireEvent.click(await screen.findByLabelText("Select Cement"));
+    fireEvent.click(screen.getByLabelText("Select Floor tile"));
+    const bar = screen.getByRole("region", { name: "2 selected" });
+    fireEvent.change(within(bar).getByLabelText("Move to"), { target: { value: "c-plumbing" } });
+    fireEvent.click(within(bar).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(materialsApi.moveMaterials).toHaveBeenCalledWith(["m-cement", "m-tile"], "c-plumbing"));
+    expect(await screen.findByText("2 materials moved to Plumbing.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: /selected/ })).not.toBeInTheDocument();
   });
 
   it("hides category changes from staff who can't make them", async () => {
@@ -373,5 +394,22 @@ describe("Materials: categories and sizes", () => {
     render(<MaterialsPage/>);
     await screen.findByRole("button", { name: "Add material" });
     expect(screen.queryByRole("button", { name: "Categories" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Select Cement")).not.toBeInTheDocument();
+  });
+});
+
+describe("Materials: a long directory", () => {
+  it("shows the first rows and more on request, and search reaches the rest", async () => {
+    const many = Array.from({ length: 130 }, (_, n) => ({ id: `m${n}`, name: `Item ${String(n).padStart(3, "0")}`, unit: "piece", specification: null, category_id: null, variants: [], lead_time_days: 1, active: true, vendor_ids: [] }));
+    materialsApi.directory.mockResolvedValue({ ...directory, materials: many });
+    onDesktop();
+    render(<MaterialsPage/>);
+    await screen.findByRole("button", { name: "Add Item 000" });
+    expect(screen.queryByRole("button", { name: "Add Item 040" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show 80 more (90 left)" }));
+    expect(screen.getByRole("button", { name: "Add Item 119" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show 10 more (10 left)" })).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Search material"), { target: { value: "item 129" } });
+    expect(screen.getByRole("button", { name: "Add Item 129" })).toBeInTheDocument();
   });
 });
