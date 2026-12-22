@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -12,6 +13,15 @@ from app.template_mutation_schemas import StrictTemplateMutationRequest
 ScheduleClassification = Literal["pre_activation", "execution"]
 MAX_SUBTASKS = 50
 MAX_SUBTASK_LENGTH = 300
+MAX_TASK_MATERIALS = 30
+
+
+class TemplateTaskMaterialIn(BaseModel):
+    """A material the task needs. `vendor_id` is the preferred vendor; left
+    out, the material's usual vendor is used when the draft order is made."""
+    material_id: uuid.UUID
+    quantity: Decimal = Field(gt=0, le=1_000_000, max_digits=12, decimal_places=2)
+    vendor_id: uuid.UUID | None = None
 
 
 def clean_subtasks(values: list[str]) -> list[str]:
@@ -41,6 +51,7 @@ class TemplateTaskCreateRequest(StrictTemplateMutationRequest):
     evidence_instructions: str | None = Field(default=None, max_length=2000)
     duration_days: int | None = Field(default=None, gt=0)
     subtasks: list[str] = Field(default_factory=list, max_length=MAX_SUBTASKS)
+    materials: list[TemplateTaskMaterialIn] = Field(default_factory=list, max_length=MAX_TASK_MATERIALS)
     revision_token: str = Field(min_length=1, max_length=100)
 
     @field_validator("subtasks")
@@ -82,6 +93,7 @@ class TemplateTaskUpdateRequest(StrictTemplateMutationRequest):
     evidence_instructions: str | None = Field(default=None, max_length=2000)
     duration_days: int | None = Field(default=None, gt=0)
     subtasks: list[str] | None = Field(default=None, max_length=MAX_SUBTASKS)
+    materials: list[TemplateTaskMaterialIn] | None = Field(default=None, max_length=MAX_TASK_MATERIALS)
 
     @field_validator("subtasks")
     @classmethod
@@ -141,6 +153,7 @@ class TemplateTaskMutationItem(BaseModel):
     evidence_instructions: str | None = None
     duration_days: int | None
     subtasks: list[str] = Field(default_factory=list)
+    materials: list[dict] = Field(default_factory=list)
 
 
 class TemplateTaskMutationResponse(BaseModel):

@@ -21,6 +21,10 @@ export const materialsApi = {
   },
   // One order per vendor in the cart.
   placeOrder: payload => api("/api/v2/material-orders", { method: "POST", body: json(payload) }),
+  // Drafts made from a task's materials when the project went live.
+  updateDraft: (orderId, changes) => api(`/api/v2/material-orders/${orderId}/draft`, { method: "PATCH", body: json(changes) }),
+  sendDraft: orderId => api(`/api/v2/material-orders/${orderId}/send`, { method: "POST" }),
+  discardDraft: orderId => api(`/api/v2/material-orders/${orderId}/discard`, { method: "POST" }),
   cancelOrder: (orderId, reason) => api(`/api/v2/material-orders/${orderId}/cancel`, { method: "POST", body: json({ reason }) }),
   recordResponse: (orderId, response, note) => api(`/api/v2/material-orders/${orderId}/response`, { method: "POST", body: json({ response, note: note || null }) }),
   recordDelivery: (orderId, items, note) => api(`/api/v2/material-orders/${orderId}/delivery`, { method: "POST", body: json({ items, note: note || null }) }),

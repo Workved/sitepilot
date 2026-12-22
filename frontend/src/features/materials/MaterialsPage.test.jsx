@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../api/materialsApi", () => ({
-  materialsApi: { addImage: vi.fn(), removeImage: vi.fn(), image: vi.fn(), directory: vi.fn(), placeOrder: vi.fn(), orders: vi.fn(), addMaterial: vi.fn(), updateMaterial: vi.fn(), recordDelivery: vi.fn(), cancelOrder: vi.fn(), recordResponse: vi.fn() },
+  materialsApi: { updateDraft: vi.fn(), sendDraft: vi.fn(), discardDraft: vi.fn(), addImage: vi.fn(), removeImage: vi.fn(), image: vi.fn(), directory: vi.fn(), placeOrder: vi.fn(), orders: vi.fn(), addMaterial: vi.fn(), updateMaterial: vi.fn(), recordDelivery: vi.fn(), cancelOrder: vi.fn(), recordResponse: vi.fn() },
 }));
 
 import { materialsApi } from "../../api/materialsApi";
@@ -201,5 +201,47 @@ describe("Materials on a desktop", () => {
     await waitFor(() => expect(materialsApi.addImage).toHaveBeenCalledWith("m-sand", photo));
     const row = (await screen.findByText("Sand")).closest("tr");
     expect(within(row).getByRole("button", { name: "See photos of Sand" })).toBeInTheDocument();
+  });
+});
+
+describe("Materials: drafts from task materials", () => {
+  const draft = (overrides = {}) => order({
+    id: "d1", code: "MO1004", status: "draft", vendor: { id: null, name: "" }, delivery_date: "2026-12-28",
+    task: { id: "t1", code: "T004", title: "Flooring", planned_start_date: "2026-12-28" },
+    can_cancel: false, can_record_response: false, can_record_delivery: false, can_attach: false, can_edit_draft: true, ...overrides,
+  });
+
+  it("checks a draft, picks its vendor and sends it", async () => {
+    materialsApi.orders.mockImplementation(({ status }) => Promise.resolve(status === "drafts" ? { orders: [draft()], draft_count: 1 } : { orders: [], draft_count: 1 }));
+    materialsApi.updateDraft.mockImplementation((id, changes) => Promise.resolve(draft({ vendor: { id: "v-tile", name: "Tile World" }, items: [{ ...order().items[0], quantity: "60" }] })));
+    materialsApi.sendDraft.mockResolvedValue(draft({ status: "sent", vendor: { id: "v-tile", name: "Tile World" }, can_edit_draft: false }));
+    window.history.replaceState({}, "", "/?tab=materials&view=orders");
+    render(<MaterialsPage/>);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Drafts/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /MO1004/ }));
+    expect(screen.getByText("For task T004 · Flooring")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Pick a vendor before sending.");
+    expect(screen.getByRole("button", { name: "Send to vendor" })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Vendor"), { target: { value: "v-tile" } });
+    fireEvent.change(screen.getByLabelText("Quantity - Cement"), { target: { value: "60" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send to vendor" }));
+
+    await waitFor(() => expect(materialsApi.sendDraft).toHaveBeenCalledWith("d1"));
+    expect(materialsApi.updateDraft).toHaveBeenCalledWith("d1", { vendor_id: "v-tile", items: [{ item_id: "i1", quantity: "60" }] });
+    // Sent: it leaves the Drafts list.
+    await waitFor(() => expect(screen.queryByRole("button", { name: /MO1004/ })).not.toBeInTheDocument());
+  });
+
+  it("discards a draft after asking", async () => {
+    materialsApi.orders.mockResolvedValue({ orders: [draft({ vendor: { id: "v-cement", name: "Shree Cement" } })], draft_count: 1 });
+    materialsApi.discardDraft.mockResolvedValue(draft({ status: "cancelled", can_edit_draft: false }));
+    window.history.replaceState({}, "", "/?tab=materials&view=orders");
+    render(<MaterialsPage/>);
+    fireEvent.click(await screen.findByRole("button", { name: /MO1004/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard draft" }));
+    await waitFor(() => expect(materialsApi.discardDraft).toHaveBeenCalledWith("d1"));
   });
 });

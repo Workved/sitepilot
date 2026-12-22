@@ -12,6 +12,7 @@ from app.auth import current_user
 from app.database import get_db
 from app.models import User
 from app.schemas.materials import (
+    DraftUpdateIn,
     MaterialCreateIn,
     MaterialUpdateIn,
     OrderCancelIn,
@@ -75,6 +76,22 @@ def place_material_order(payload: OrderPlaceIn, actor: User = Depends(current_us
 @router.get("/material-orders/{order_id}")
 def get_material_order(order_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
     return MaterialService(db).get_order(order_id, actor)
+
+
+@router.patch("/material-orders/{order_id}/draft")
+def update_material_order_draft(order_id: uuid.UUID, payload: DraftUpdateIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Change a draft made from a task's materials (only the fields sent)."""
+    return MaterialService(db).update_draft(order_id, actor, payload.model_dump(exclude_unset=True))
+
+
+@router.post("/material-orders/{order_id}/send")
+def send_material_order_draft(order_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    return MaterialService(db).send_draft(order_id, actor)
+
+
+@router.post("/material-orders/{order_id}/discard")
+def discard_material_order_draft(order_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    return MaterialService(db).discard_draft(order_id, actor)
 
 
 @router.post("/material-orders/{order_id}/cancel")

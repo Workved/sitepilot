@@ -175,6 +175,7 @@ class TemplateMutationRepository:
                 evidence_instructions=source.evidence_instructions,
                 duration_days=source.duration_days,
                 subtasks=list(source.subtasks or []),
+                materials=list(source.materials or []),
             )
             self.db.add(clone)
             task_map[source.id] = clone

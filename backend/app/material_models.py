@@ -29,7 +29,7 @@ MATERIAL_UNITS = (
     "litre", "cu ft", "brass", "bundle", "roll", "sheet", "set", "packet",
 )
 
-ORDER_STATUSES = ("sent", "accepted", "declined", "partly_delivered", "delivered", "cancelled")
+ORDER_STATUSES = ("draft", "sent", "accepted", "declined", "partly_delivered", "delivered", "cancelled")
 # A vendor can still answer, the site can still receive, and the order can
 # still be cancelled, in these.
 OPEN_ORDER_STATUSES = ("sent", "accepted", "partly_delivered")
@@ -83,6 +83,7 @@ class MaterialOrder(Base):
         UniqueConstraint("order_no", name="uq_v2_material_orders_order_no"),
         CheckConstraint(f"status in {ORDER_STATUSES}", name="ck_v2_material_orders_status"),
         CheckConstraint("status <> 'cancelled' or cancelled_at is not null", name="ck_v2_material_orders_cancelled"),
+        CheckConstraint("status in ('draft', 'cancelled') or vendor_id is not null", name="ck_v2_material_orders_vendor"),
         Index("ix_v2_material_orders_project", "project_id", "delivery_date"),
         Index("ix_v2_material_orders_vendor", "vendor_id"),
         {"schema": V2_SCHEMA},
@@ -92,7 +93,10 @@ class MaterialOrder(Base):
     # Shown as MO1001 and typed by vendors in ORDERACCEPT / ORDERDECLINE.
     order_no: Mapped[int] = mapped_column(Integer, nullable=False)
     project_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{V2_SCHEMA}.projects.id", ondelete="RESTRICT"), nullable=False)
-    vendor_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{V2_SCHEMA}.vendors.id", ondelete="RESTRICT"), nullable=False)
+    # Null only on a draft whose material had no preferred or usual vendor.
+    vendor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{V2_SCHEMA}.vendors.id", ondelete="RESTRICT"))
+    # The live task a draft was made for (template materials); null for cart orders.
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{V2_SCHEMA}.tasks.id", ondelete="SET NULL"))
     delivery_date: Mapped[date] = mapped_column(Date, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False, default="sent", server_default="sent")

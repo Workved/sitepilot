@@ -54,6 +54,7 @@ def normalized_content(aggregate: TemplateValidationAggregate) -> dict[str, Any]
             # Only when present, so versions published before subtasks
             # existed keep the same content hash.
             **({"subtasks": list(t.subtasks)} if t.subtasks else {}),
+            **({"materials": list(t.materials)} if t.materials else {}),
         }
         for t in sorted(aggregate.tasks, key=lambda x: (x.sequence_no, x.code, str(x.id)))
     ]

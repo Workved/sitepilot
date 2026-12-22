@@ -24,6 +24,14 @@ that send ORDERACCEPT / ORDERDECLINE <MO number>), cancelling tells the
 vendor (`material_order.cancelled`), and the vendor's answer - on WhatsApp or
 recorded here - tells the project's PM and Supervisor
 (`material_order.vendor_responded`). While it is off nothing is emitted.
+
+Template tasks can list the materials they need (`V2TemplateTask.materials`,
+checked by `clean_task_materials`). When a project is activated,
+`create_task_drafts` turns each live task's materials into DRAFT orders - one
+per vendor, for delivery on the task's planned start. A draft goes nowhere
+until the project's PM or Supervisor (or an Admin) checks the quantities,
+vendor and date and sends it; it can also be discarded. The vendor is never
+told about a draft.
 """
 
 from __future__ import annotations
@@ -40,7 +48,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.execution_models import FileObject
+from app.execution_models import FileObject, Task
 from app.material_models import (
     MATERIAL_UNITS,
     OPEN_ORDER_STATUSES,
@@ -71,7 +79,7 @@ ITEMS_TEXT_MAX = 600
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
 
 STATUS_LABELS = {
-    "sent": "Sent", "accepted": "Accepted", "declined": "Declined",
+    "draft": "Draft", "sent": "Sent", "accepted": "Accepted", "declined": "Declined",
     "partly_delivered": "Partly delivered", "delivered": "Delivered", "cancelled": "Cancelled",
 }
 RESPONSE_LABELS = {"accepted": "Order accepted", "declined": "Order declined"}
@@ -194,6 +202,13 @@ class MaterialService:
         blocked = vendor_block_reason(self.db, vendor)
         if blocked:
             raise HTTPException(422, f"{blocked} It can't supply material.")
+        return vendor
+
+    def _orderable(self, vendor_id: uuid.UUID) -> V2Vendor:
+        """A supplier that can be sent an order: it also needs a contact."""
+        vendor = self._supplier(vendor_id)
+        if self.db.scalar(select(V2VendorContact.id).where(V2VendorContact.vendor_id == vendor.id).limit(1)) is None:
+            raise HTTPException(422, f"{vendor.name} has no contact to send the order to. Add one in the Vendor Hub first.")
         return vendor
 
     def _suppliers(self) -> list[dict]:
@@ -457,7 +472,9 @@ class MaterialService:
         ):
             files[link.order_id].append({"id": str(link.id), "filename": file_object.original_filename, "mime_type": file_object.mime_type})
         projects = {p.id: p for p in self.db.scalars(select(V2Project).where(V2Project.id.in_({o.project_id for o in orders} or {uuid.uuid4()})))}
-        vendors = {v.id: v for v in self.db.scalars(select(V2Vendor).where(V2Vendor.id.in_({o.vendor_id for o in orders} or {uuid.uuid4()})))}
+        vendors = {v.id: v for v in self.db.scalars(select(V2Vendor).where(V2Vendor.id.in_({o.vendor_id for o in orders if o.vendor_id} or {uuid.uuid4()})))}
+        task_ids = {o.task_id for o in orders if o.task_id}
+        tasks = {t.id: t for t in self.db.scalars(select(Task).where(Task.id.in_(task_ids)))} if task_ids else {}
         user_ids = {u for o in orders for u in (o.placed_by, o.delivered_by, o.cancelled_by) if u}
         names = dict(self.db.execute(select(User.id, User.name).where(User.id.in_(user_ids or {uuid.uuid4()}))).all())
         result = []
@@ -465,12 +482,16 @@ class MaterialService:
             project = projects.get(order.project_id)
             vendor = vendors.get(order.vendor_id)
             open_ = order.status in OPEN_ORDER_STATUSES
+            draft = order.status == "draft"
+            task = tasks.get(order.task_id)
             handle = self._can_handle_order(order, actor) and bool(project and project.status not in CLOSED_PROJECT_STATUSES)
             result.append({
                 "id": str(order.id), "code": order.code, "status": order.status, "status_label": STATUS_LABELS[order.status],
                 "project": {"id": str(order.project_id), "name": project.name if project else "", "code": project.code if project else "",
                             "site_address": project.site_address if project else ""},
-                "vendor": {"id": str(order.vendor_id), "name": vendor.name if vendor else "", "avatar": vendor.avatar if vendor else None},
+                "vendor": {"id": str(order.vendor_id) if order.vendor_id else None, "name": vendor.name if vendor else "", "avatar": vendor.avatar if vendor else None},
+                "task": {"id": str(task.id), "code": task.original_code, "title": task.title,
+                         "planned_start_date": task.planned_start_date.isoformat() if task.planned_start_date else None} if task else None,
                 "delivery_date": order.delivery_date.isoformat(), "notes": order.notes,
                 "placed_by_name": names.get(order.placed_by), "placed_at": order.placed_at.isoformat() if order.placed_at else None,
                 "responded_at": order.responded_at.isoformat() if order.responded_at else None,
@@ -487,9 +508,11 @@ class MaterialService:
                 } for item in items.get(order.id, [])],
                 "files": files.get(order.id, []),
                 "can_cancel": handle and open_,
+                # Drafts: change, send to the vendor, or throw away.
+                "can_edit_draft": handle and draft,
                 "can_record_response": handle and order.status == "sent",
                 "can_record_delivery": handle and order.status in ("sent", "accepted", "partly_delivered"),
-                "can_attach": handle and order.status != "cancelled",
+                "can_attach": handle and order.status not in ("cancelled", "draft"),
             })
         return result
 
@@ -502,10 +525,18 @@ class MaterialService:
             query = query.where(MaterialOrder.project_id == project_id)
         if status == "open":
             query = query.where(MaterialOrder.status.in_(OPEN_ORDER_STATUSES))
+        elif status == "drafts":
+            query = query.where(MaterialOrder.status == "draft")
         elif status:
             query = query.where(MaterialOrder.status == status)
         orders = self.db.scalars(query.limit(300)).all()
-        return {"orders": self.serialize_orders(list(orders), actor)}
+        # How many drafts are waiting, so the tab can point them out.
+        drafts = select(func.count(MaterialOrder.id)).where(MaterialOrder.status == "draft")
+        if not self._is_admin(actor):
+            drafts = drafts.where(MaterialOrder.project_id.in_(self._member_project_ids(actor) or {uuid.uuid4()}))
+        if project_id is not None:
+            drafts = drafts.where(MaterialOrder.project_id == project_id)
+        return {"orders": self.serialize_orders(list(orders), actor), "draft_count": self.db.scalar(drafts) or 0}
 
     def get_order(self, order_id: uuid.UUID, actor: User) -> dict:
         return self.serialize_orders([self._order(order_id, actor)], actor)[0]
@@ -553,9 +584,7 @@ class MaterialService:
 
         vendors = {}
         for vendor_id, vendor_lines in by_vendor.items():
-            vendor = self._supplier(vendor_id)
-            if self.db.scalar(select(V2VendorContact.id).where(V2VendorContact.vendor_id == vendor.id).limit(1)) is None:
-                raise HTTPException(422, f"{vendor.name} has no contact to send the order to. Add one in the Vendor Hub first.")
+            vendor = self._orderable(vendor_id)
             if len(vendor_lines) > MAX_ITEMS_PER_ORDER:
                 raise HTTPException(422, f"An order can have at most {MAX_ITEMS_PER_ORDER} materials.")
             vendors[vendor_id] = vendor
@@ -595,6 +624,76 @@ class MaterialService:
         for order in orders:
             self._emit(order, "material_order.placed")
         return orders
+
+    # ---- drafts from template materials ----------------------------------------
+
+    def _draft(self, order_id: uuid.UUID, actor: User) -> MaterialOrder:
+        order = self._order(order_id, actor)
+        self._require_handler(order, actor)
+        if order.status != "draft":
+            raise HTTPException(409, f"Order {order.code} has already been {STATUS_LABELS[order.status].lower()}; only a draft can change here.")
+        return order
+
+    def update_draft(self, order_id: uuid.UUID, actor: User, data: dict) -> dict:
+        """Change a draft's date, vendor, note or quantities (0 removes a line)."""
+        order = self._draft(order_id, actor)
+        if data.get("delivery_date") is not None:
+            if data["delivery_date"] < ist_today():
+                raise HTTPException(422, "The delivery date can't be in the past.")
+            order.delivery_date = data["delivery_date"]
+        if "vendor_id" in data:
+            order.vendor_id = self._supplier(data["vendor_id"]).id if data["vendor_id"] else None
+        if "notes" in data:
+            order.notes = _clean(data["notes"])
+        if data.get("items") is not None:
+            items = {item.id: item for item in self._items([order.id]).get(order.id, [])}
+            for line in data["items"]:
+                item = items.get(line.get("item_id"))
+                if item is None:
+                    raise HTTPException(404, "A line is not on this draft.")
+                quantity = line.get("quantity")
+                if quantity is not None and Decimal(str(quantity)) == 0:
+                    self.db.delete(item)
+                    items.pop(item.id)
+                else:
+                    item.quantity = _quantity(quantity)
+            if not items:
+                raise HTTPException(422, "A draft needs at least one material. Discard it instead.")
+        self._audit(actor, "MATERIAL_ORDER_DRAFT_CHANGED", "material_order", order.id, f"Draft {order.code} changed", project_id=order.project_id)
+        self.db.commit()
+        return self.get_order(order.id, actor)
+
+    def send_draft(self, order_id: uuid.UUID, actor: User) -> dict:
+        """The PM / Supervisor has checked the draft: it goes to the vendor."""
+        order = self._draft(order_id, actor)
+        if order.vendor_id is None:
+            raise HTTPException(422, "Pick a vendor before sending.")
+        vendor = self._orderable(order.vendor_id)
+        if order.delivery_date < ist_today():
+            raise HTTPException(422, "The delivery date has passed. Pick a new date before sending.")
+        if not self._items([order.id]).get(order.id):
+            raise HTTPException(422, "A draft needs at least one material.")
+        order.status = "sent"
+        order.placed_by = actor.id
+        order.placed_at = _now()
+        self._audit(actor, "MATERIAL_ORDER_PLACED", "material_order", order.id,
+                    f"Draft {order.code} sent to {vendor.name}", project_id=order.project_id,
+                    after={"code": order.code, "vendor": vendor.name, "delivery_date": order.delivery_date.isoformat(), "from_draft": True})
+        self.db.flush()
+        self._emit(order, "material_order.placed")
+        self.db.commit()
+        return self.get_order(order.id, actor)
+
+    def discard_draft(self, order_id: uuid.UUID, actor: User) -> dict:
+        """Not needed for this project. The vendor never heard of it."""
+        order = self._draft(order_id, actor)
+        order.status = "cancelled"
+        order.cancelled_at = _now()
+        order.cancelled_by = actor.id
+        order.cancel_reason = "Draft not needed"
+        self._audit(actor, "MATERIAL_ORDER_DRAFT_DISCARDED", "material_order", order.id, f"Draft {order.code} discarded", project_id=order.project_id)
+        self.db.commit()
+        return self.get_order(order.id, actor)
 
     # ---- orders: after placing -------------------------------------------------
 
@@ -700,8 +799,8 @@ class MaterialService:
     def add_file(self, order_id: uuid.UUID, actor: User, *, data: bytes, filename: str | None, content_type: str | None) -> dict:
         order = self._order(order_id, actor)
         self._require_handler(order, actor)
-        if order.status == "cancelled":
-            raise HTTPException(409, "This order is cancelled.")
+        if order.status in ("cancelled", "draft"):
+            raise HTTPException(409, "This order is cancelled." if order.status == "cancelled" else "Send the draft before adding delivery photos.")
         extension, mime_type, clean_name = validate_reference_file(data, filename, content_type)
         storage_key = f"material-orders/{order.project_id}/{uuid.uuid4().hex}{extension}"
         evidence_storage.write(storage_key, data, mime_type)
@@ -751,3 +850,97 @@ def resolve_order_by_ref(db: Session, ref: str) -> MaterialOrder | None:
     if not text.isdigit():
         return None
     return db.scalar(select(MaterialOrder).where(MaterialOrder.order_no == int(text)))
+
+
+# ---- template task materials ------------------------------------------------------
+
+def clean_task_materials(db: Session, lines: list, keep: list | None = None) -> list[dict]:
+    """Check a template task's materials and return them as stored (strings).
+
+    Each material must be in the directory and not hidden - unless the task
+    already had it (`keep`), so hiding a material never blocks other edits to
+    a task. A preferred vendor must sell material. No material twice."""
+    kept = {str(line.get("material_id")) for line in (keep or [])}
+    cleaned: list[dict] = []
+    seen: set[str] = set()
+    for line in lines:
+        data = line if isinstance(line, dict) else line.model_dump()
+        material = db.get(Material, uuid.UUID(str(data["material_id"])))
+        if material is None:
+            raise HTTPException(422, "A material on this task is no longer in the directory.")
+        if not material.active and str(material.id) not in kept:
+            raise HTTPException(422, f"{material.name} is hidden from the directory.")
+        if str(material.id) in seen:
+            raise HTTPException(422, f"{material.name} is on this task twice. Combine the quantities.")
+        seen.add(str(material.id))
+        vendor_id = data.get("vendor_id")
+        if vendor_id:
+            vendor = db.get(V2Vendor, uuid.UUID(str(vendor_id)))
+            if vendor is None or not vendor.sells_material:
+                raise HTTPException(422, "A preferred vendor must be marked \"Sells material?\" in the Vendor Hub.")
+        cleaned.append({
+            "material_id": str(material.id),
+            "quantity": format_quantity(_quantity(data.get("quantity"))),
+            "vendor_id": str(vendor_id) if vendor_id else None,
+        })
+    return cleaned
+
+
+def create_task_drafts(db: Session, project: V2Project, tasks_by_project_task: dict, actor: User) -> list[MaterialOrder]:
+    """At activation: one draft order per (live task, vendor) for the
+    materials the task's template lists, to arrive on the task's planned
+    start (or today, if that has passed). Tasks without a planned start date
+    (pre-activation work) and materials no longer in the directory are
+    skipped. Flushes; the caller commits with the activation."""
+    from app.project_models import V2ProjectTask
+    from app.template_models import V2TemplateTask
+
+    project_tasks = db.scalars(select(V2ProjectTask).where(V2ProjectTask.id.in_(list(tasks_by_project_task) or [uuid.uuid4()]))).all()
+    template_ids = {pt.template_task_id for pt in project_tasks if pt.template_task_id}
+    template_materials = {
+        t.id: list(t.materials or [])
+        for t in db.scalars(select(V2TemplateTask).where(V2TemplateTask.id.in_(template_ids or {uuid.uuid4()})))
+    }
+    if not any(template_materials.values()):
+        return []  # most templates list no materials: nothing to do
+    service = MaterialService(db)
+    today = ist_today()
+    order_no = service._next_order_no()
+    usual = {}
+    drafts: list[MaterialOrder] = []
+    for project_task in sorted(project_tasks, key=lambda pt: pt.template_sequence):
+        lines = template_materials.get(project_task.template_task_id) or []
+        live = tasks_by_project_task.get(project_task.id)
+        if not lines or live is None or live.planned_start_date is None:
+            continue
+        by_vendor: dict[uuid.UUID | None, list[tuple[Material, Decimal]]] = defaultdict(list)
+        for line in lines:
+            material = db.get(Material, uuid.UUID(line["material_id"]))
+            if material is None:
+                continue
+            vendor_id = uuid.UUID(line["vendor_id"]) if line.get("vendor_id") else None
+            if vendor_id is None:
+                if material.id not in usual:
+                    ids = service._vendor_ids_by_material([material.id]).get(material.id, [])
+                    usual[material.id] = uuid.UUID(ids[0]) if ids else None
+                vendor_id = usual[material.id]
+            by_vendor[vendor_id].append((material, Decimal(str(line["quantity"]))))
+        for vendor_id, vendor_lines in by_vendor.items():
+            order = MaterialOrder(
+                order_no=order_no, project_id=project.id, vendor_id=vendor_id, task_id=live.id,
+                delivery_date=max(live.planned_start_date, today), status="draft", placed_by=None,
+                notes=None,
+            )
+            order_no += 1
+            db.add(order)
+            db.flush()
+            for position, (material, quantity) in enumerate(vendor_lines):
+                db.add(MaterialOrderItem(
+                    order_id=order.id, material_id=material.id, material_name=material.name, unit=material.unit,
+                    specification=material.specification, quantity=quantity, position=position,
+                ))
+            service._audit(actor, "MATERIAL_ORDER_DRAFTED", "material_order", order.id,
+                           f"Draft {order.code} made for task {live.original_code}", project_id=project.id)
+            drafts.append(order)
+    db.flush()
+    return drafts

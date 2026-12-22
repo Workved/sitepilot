@@ -22,6 +22,7 @@ export function TemplateTaskCard({ task }) {
       <span className="rounded-lg bg-slate-100 px-2.5 py-1">{task.phase || "No phase"}</span>
       <span className="rounded-lg bg-slate-100 px-2.5 py-1">{task.category || "No category"}</span>
       {task.subtasks?.length > 0 && <span className="rounded-lg bg-blue-50 px-2.5 py-1 text-blue-700" title={task.subtasks.join("\n")}>{task.subtasks.length} subtask{task.subtasks.length === 1 ? "" : "s"}</span>}
+      {task.materials?.length > 0 && <span className="rounded-lg bg-violet-50 px-2.5 py-1 text-violet-700">{task.materials.length} material{task.materials.length === 1 ? "" : "s"}</span>}
     </div>
     <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs font-bold">
       <span className="inline-flex items-center gap-1.5 text-slate-600"><CalendarRange size={15}/>{formatPlannedDays(task)}</span>

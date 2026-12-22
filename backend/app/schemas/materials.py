@@ -60,3 +60,16 @@ class ReceivedLineIn(BaseModel):
 class OrderDeliveryIn(BaseModel):
     items: list[ReceivedLineIn] = Field(default_factory=list)
     note: str | None = Field(default=None, max_length=1000)
+
+
+class DraftLineIn(BaseModel):
+    item_id: uuid.UUID
+    # 0 takes the line off the draft.
+    quantity: Decimal = Field(ge=0, le=1_000_000)
+
+
+class DraftUpdateIn(BaseModel):
+    delivery_date: date | None = None
+    vendor_id: uuid.UUID | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+    items: list[DraftLineIn] | None = Field(default=None, max_length=200)
