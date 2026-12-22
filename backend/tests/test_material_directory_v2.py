@@ -23,7 +23,7 @@ from app.auth import current_user
 from app.config import settings
 from app.database import get_db
 from app.execution_models import FileObject, InboundMessage, OutboxEvent
-from app.material_models import Material, MaterialImage, MaterialOrder, MaterialOrderFile, MaterialOrderItem, MaterialVendor
+from app.material_models import Material, MaterialCategory, MaterialImage, MaterialOrder, MaterialOrderFile, MaterialOrderItem, MaterialVendor
 from app.models import EmployeeProfile, User, UserRole
 from app.project_models import V2AuditEvent, V2Project, V2ProjectMembership
 from app.routes.materials_v2 import router as materials_router
@@ -75,7 +75,7 @@ class MaterialDirectoryTests(unittest.TestCase):
             User.__table__, EmployeeProfile.__table__, V2Template.__table__, V2TemplateVersion.__table__, V2TemplateTask.__table__,
             V2Project.__table__, V2ProjectMembership.__table__, V2AuditEvent.__table__, FileObject.__table__, OutboxEvent.__table__,
             InboundMessage.__table__, V2Vendor.__table__, V2VendorContact.__table__,
-            Material.__table__, MaterialImage.__table__, MaterialVendor.__table__, MaterialOrder.__table__, MaterialOrderItem.__table__, MaterialOrderFile.__table__,
+            MaterialCategory.__table__, Material.__table__, MaterialImage.__table__, MaterialVendor.__table__, MaterialOrder.__table__, MaterialOrderItem.__table__, MaterialOrderFile.__table__,
         ):
             table.create(self.engine)
         self.Session = sessionmaker(bind=self.engine, expire_on_commit=False)
@@ -203,6 +203,86 @@ class MaterialDirectoryTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/v2/materials").json()["materials"], [])
         self.act_as(PM_ID)
         self.assertEqual(len(self.client.get("/api/v2/materials").json()["materials"]), 1)
+
+    # ---- categories and sizes ---------------------------------------------------
+
+    def add_category(self, name, parent_id=None):
+        response = self.client.post("/api/v2/material-categories", json={"name": name, "parent_id": parent_id})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["id"]
+
+    def test_categories_nest_three_deep_and_only_admin_or_pm_change_them(self):
+        self.act_as(SUPERVISOR_ID)
+        self.assertEqual(self.client.post("/api/v2/material-categories", json={"name": "Electrical"}).status_code, 403)
+        self.act_as(PM_ID)
+        electrical = self.add_category("Electrical")
+        routing = self.add_category("Containment & routing", electrical)
+        conduits = self.add_category("Conduits & Sleeves", routing)
+        response = self.client.post("/api/v2/material-categories", json={"name": "Too deep", "parent_id": conduits})
+        self.assertEqual(response.status_code, 422)
+        # Same name on the same shelf, whatever the case, is refused; elsewhere it is fine.
+        self.assertEqual(self.client.post("/api/v2/material-categories", json={"name": " electrical "}).status_code, 409)
+        self.add_category("Electrical", parent_id=self.add_category("Spares"))
+        tree = self.client.get("/api/v2/materials").json()["categories"]
+        self.assertEqual([(c["name"], c["depth"]) for c in tree][:3], [("Electrical", 1), ("Containment & routing", 2), ("Conduits & Sleeves", 3)])
+        self.assertEqual(tree[2]["parent_id"], routing)
+
+    def test_categories_move_and_reorder_without_going_too_deep(self):
+        self.act_as(ADMIN_ID)
+        electrical = self.add_category("Electrical")
+        plumbing = self.add_category("Plumbing")
+        routing = self.add_category("Routing", electrical)
+        self.add_category("Conduits", routing)
+        # Routing has a child, so under another level-2 category it would be 4 deep.
+        pipes = self.add_category("Pipes", plumbing)
+        self.assertEqual(self.client.patch(f"/api/v2/material-categories/{routing}", json={"parent_id": pipes}).status_code, 422)
+        self.assertEqual(self.client.patch(f"/api/v2/material-categories/{electrical}", json={"parent_id": routing}).status_code, 422)
+        moved = self.client.patch(f"/api/v2/material-categories/{routing}", json={"parent_id": plumbing})
+        self.assertEqual(moved.status_code, 200, moved.text)
+        up = self.client.patch(f"/api/v2/material-categories/{plumbing}", json={"move": "up"}).json()["categories"]
+        self.assertEqual([c["name"] for c in up if c["depth"] == 1], ["Plumbing", "Electrical"])
+        renamed = self.client.patch(f"/api/v2/material-categories/{pipes}", json={"name": "Pipes & fittings"}).json()["categories"]
+        self.assertIn("Pipes & fittings", [c["name"] for c in renamed])
+
+    def test_removing_a_category_moves_its_materials_up(self):
+        self.act_as(ADMIN_ID)
+        electrical = self.add_category("Electrical")
+        conduits = self.add_category("Conduits", electrical)
+        material = self.material_id(name="Conduit", unit="piece", category_id=conduits)
+        self.assertEqual(self.client.delete(f"/api/v2/material-categories/{electrical}").status_code, 409)
+        self.assertEqual(self.client.delete(f"/api/v2/material-categories/{conduits}").status_code, 200)
+        listed = {m["id"]: m for m in self.client.get("/api/v2/materials").json()["materials"]}
+        self.assertEqual(listed[material]["category_id"], electrical)
+
+    def test_a_material_with_sizes_is_ordered_by_size(self):
+        self.act_as(PM_ID)
+        conduits = self.add_category("Conduits")
+        response = self.add_material(name="Conduit", unit="piece", category_id=conduits, variants=[" 20 mm", "25 mm", "25 MM", "", "32 mm"])
+        self.assertEqual(response.status_code, 201, response.text)
+        self.assertEqual(response.json()["variants"], ["20 mm", "25 mm", "32 mm"])
+        conduit = response.json()["id"]
+        self.act_as(SUPERVISOR_ID)
+        line = {"material_id": conduit, "vendor_id": str(CEMENT_CO), "quantity": 10}
+        self.assertEqual(self.place([line]).status_code, 422)  # no size
+        self.assertEqual(self.place([{**line, "variant": "40 mm"}]).status_code, 422)  # not one of its sizes
+        twice = self.place([{**line, "variant": "25 mm"}, {**line, "variant": "25 mm"}])
+        self.assertEqual(twice.status_code, 422)
+        placed = self.place([{**line, "variant": "25 mm"}, {**line, "variant": "32 MM", "quantity": 4}])
+        self.assertEqual(placed.status_code, 201, placed.text)
+        items = placed.json()["orders"][0]["items"]
+        self.assertEqual([(i["variant"], i["quantity"]) for i in items], [("25 mm", "10"), ("32 mm", "4")])
+        message = self.events("material_order.placed")[0].payload
+        self.assertEqual(message["item_1"], "Conduit 25 mm - 10 piece")
+        # A material without sizes takes none.
+        cement = self.material_id()
+        self.assertEqual(self.place([{"material_id": cement, "vendor_id": str(CEMENT_CO), "quantity": 1, "variant": "Big"}]).status_code, 422)
+
+    def test_only_admin_and_pm_change_a_materials_sizes(self):
+        material = self.material_id(name="Conduit", unit="piece", variants=["20 mm"])
+        self.assertEqual(self.client.patch(f"/api/v2/materials/{material}", json={"variants": ["20 mm", "25 mm"]}).status_code, 403)
+        self.act_as(PM_ID)
+        response = self.client.patch(f"/api/v2/materials/{material}", json={"variants": ["20 mm", "25 mm"]})
+        self.assertEqual(response.json()["variants"], ["20 mm", "25 mm"])
 
     def test_directory_lists_suppliers_and_the_projects_this_person_can_order_for(self):
         data = self.client.get("/api/v2/materials").json()

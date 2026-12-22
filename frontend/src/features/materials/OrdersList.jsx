@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CalendarClock, Camera, CheckCircle2, ChevronDown, ClipboardList, Image as ImageIcon, MapPin, MessageCircle, PackageCheck, Send, ThumbsDown, ThumbsUp, Trash2, XCircle } from "lucide-react";
-import { validQuantity } from "./cart";
+import { itemName, validQuantity } from "./cart";
 import { Button, EmptyState, Modal, Pill } from "../../components/ui";
 import { cn } from "../../utils/cn";
 import { materialsApi } from "../../api/materialsApi";
@@ -84,9 +84,9 @@ function DraftDetails({ order, t, vendors, today, onChange }) {
     <div className="grid gap-1.5">
       <ul className="divide-y divide-line rounded-xl border border-line">
         {order.items.map(item => <li key={item.id} className={cn("flex items-center gap-3 px-3 py-2", Number(form.quantities[item.id]) === 0 && form.quantities[item.id] !== "" && "opacity-50")}>
-          <span className="min-w-0 flex-1 text-sm text-slate-950">{item.material_name}{item.specification && <span className="block text-[12px] text-slate-500">{item.specification}</span>}</span>
+          <span className="min-w-0 flex-1 text-sm text-slate-950">{itemName(item)}{item.specification && <span className="block text-[12px] text-slate-500">{item.specification}</span>}</span>
           <span className="relative w-32 shrink-0">
-            <input aria-label={`${t("quantity")} - ${item.material_name}`} inputMode="decimal" value={form.quantities[item.id]} disabled={!order.can_edit_draft}
+            <input aria-label={`${t("quantity")} - ${itemName(item)}`} inputMode="decimal" value={form.quantities[item.id]} disabled={!order.can_edit_draft}
               onChange={event => set({ quantities: { ...form.quantities, [item.id]: event.target.value.replace(/[^\d.]/g, "") } })}
               className={cn(input, "pr-14 text-right tabular-nums")}/>
             <span aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12px] text-slate-500">{item.unit}</span>
@@ -136,9 +136,9 @@ function DeliveryModal({ order, t, onClose, onSaved }) {
     <div className="grid gap-3">
       <p className="text-sm text-slate-500">{t("delivery_hint")}</p>
       {order.items.map(item => <label key={item.id} className="grid grid-cols-[minmax(0,1fr)_8rem] items-center gap-3 text-sm">
-        <span className="min-w-0"><span className="block text-slate-950">{item.material_name}</span><span className="text-[13px] text-slate-500">{t("ordered")}: {item.quantity} {item.unit}</span></span>
+        <span className="min-w-0"><span className="block text-slate-950">{itemName(item)}</span><span className="text-[13px] text-slate-500">{t("ordered")}: {item.quantity} {item.unit}</span></span>
         <span className="relative">
-          <input aria-label={`${t("received")} - ${item.material_name}`} inputMode="decimal" value={amounts[item.id]} onChange={event => setAmounts(current => ({ ...current, [item.id]: event.target.value.replace(/[^\d.]/g, "") }))}
+          <input aria-label={`${t("received")} - ${itemName(item)}`} inputMode="decimal" value={amounts[item.id]} onChange={event => setAmounts(current => ({ ...current, [item.id]: event.target.value.replace(/[^\d.]/g, "") }))}
             className={cn(inputClass, "pr-12 text-right tabular-nums")}/>
           <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[13px] text-slate-500">{item.unit}</span>
         </span>
@@ -251,7 +251,7 @@ function SentOrderDetails({ order, t, language, onChange, wide, today }) {
     <table className="w-full text-sm">
       <thead><tr className="text-left text-[12px] text-slate-500"><th className="pb-1.5 font-normal"> </th><th className="pb-1.5 text-right font-normal">{t("ordered")}</th>{anyReceived && <th className="pb-1.5 text-right font-normal">{t("received")}</th>}</tr></thead>
       <tbody className="divide-y divide-line border-t border-line">{order.items.map(item => <tr key={item.id}>
-        <td className="py-2.5 pr-2 text-slate-950">{item.material_name}{item.specification && <span className="block text-[12px] text-slate-500">{item.specification}</span>}{item.note && <span className="block text-[12px] text-slate-500">{item.note}</span>}</td>
+        <td className="py-2.5 pr-2 text-slate-950">{itemName(item)}{item.specification && <span className="block text-[12px] text-slate-500">{item.specification}</span>}{item.note && <span className="block text-[12px] text-slate-500">{item.note}</span>}</td>
         <td className="whitespace-nowrap py-2.5 text-right tabular-nums text-slate-800">{item.quantity} {item.unit}</td>
         {anyReceived && <td className={cn("whitespace-nowrap py-2.5 pl-3 text-right tabular-nums", item.received_quantity !== null && Number(item.received_quantity) < Number(item.quantity) ? "text-orange-700" : "text-slate-800")}>{item.received_quantity ?? "—"}</td>}
       </tr>)}</tbody>

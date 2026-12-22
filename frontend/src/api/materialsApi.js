@@ -7,6 +7,10 @@ export const materialsApi = {
   directory: () => api("/api/v2/materials"),
   addMaterial: payload => api("/api/v2/materials", { method: "POST", body: json(payload) }),
   updateMaterial: (materialId, changes) => api(`/api/v2/materials/${materialId}`, { method: "PATCH", body: json(changes) }),
+  // Categories (Admin / PM). Each returns { categories } - the whole list.
+  addCategory: payload => api("/api/v2/material-categories", { method: "POST", body: json(payload) }),
+  updateCategory: (categoryId, changes) => api(`/api/v2/material-categories/${categoryId}`, { method: "PATCH", body: json(changes) }),
+  deleteCategory: categoryId => api(`/api/v2/material-categories/${categoryId}`, { method: "DELETE" }),
   // Optional photos of a material (up to 6).
   addImage: (materialId, file) => {
     const body = new FormData();

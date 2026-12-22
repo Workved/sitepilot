@@ -167,3 +167,22 @@ class TaskMaterialDraftTests(TaskRescheduleApiTests):
             # ...unless the task already had it, so hiding never blocks other edits.
             kept = [{"material_id": str(CEMENT), "quantity": "1", "vendor_id": None}]
             self.assertEqual(len(clean_task_materials(session, [{"material_id": CEMENT, "quantity": 1}], keep=kept)), 1)
+
+    def test_task_materials_with_sizes_need_one_and_drafts_keep_it(self):
+        with self.Session.begin() as session:
+            session.get(Material, TILE).variants = ["600 x 600 mm", "800 x 800 mm"]
+        with self.Session() as session:
+            with self.assertRaises(HTTPException):
+                clean_task_materials(session, [{"material_id": TILE, "quantity": 1}])
+            both = clean_task_materials(session, [{"material_id": TILE, "quantity": 1, "variant": "600 x 600 MM"},
+                                                  {"material_id": TILE, "quantity": 2, "variant": "800 x 800 mm"}])
+            self.assertEqual([line["variant"] for line in both], ["600 x 600 mm", "800 x 800 mm"])
+            # A size the directory dropped may stay on a task that already had it.
+            kept = [{"material_id": str(TILE), "quantity": "1", "variant": "1200 x 600 mm"}]
+            self.assertEqual(clean_task_materials(session, [{"material_id": TILE, "quantity": 1, "variant": "1200 x 600 mm"}], keep=kept)[0]["variant"], "1200 x 600 mm")
+        with self.Session.begin() as session:
+            task = session.scalars(select(V2TemplateTask).where(V2TemplateTask.code == "T001")).one()
+            task.materials = [{"material_id": str(TILE), "quantity": "40", "vendor_id": str(TILE_CO), "variant": "600 x 600 mm"}]
+        project = self.activate_project()
+        tile_draft = next(o for o in self.drafts(project["id"])["orders"] if o["vendor"]["name"] == "Tile World")
+        self.assertEqual(tile_draft["items"][0]["variant"], "600 x 600 mm")

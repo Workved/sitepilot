@@ -13,7 +13,9 @@ from pydantic import BaseModel, Field
 class MaterialCreateIn(BaseModel):
     name: str = Field(max_length=200)
     unit: str
-    category: str | None = Field(default=None, max_length=100)
+    category_id: uuid.UUID | None = None
+    # Sizes or types it comes in: "20 mm", "25 mm".
+    variants: list[str] = Field(default_factory=list, max_length=40)
     specification: str | None = Field(default=None, max_length=200)
     lead_time_days: int | None = None
     vendor_ids: list[uuid.UUID] = Field(default_factory=list, max_length=20)
@@ -22,15 +24,30 @@ class MaterialCreateIn(BaseModel):
 class MaterialUpdateIn(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     unit: str | None = None
-    category: str | None = Field(default=None, max_length=100)
+    category_id: uuid.UUID | None = None
+    variants: list[str] | None = Field(default=None, max_length=40)
     specification: str | None = Field(default=None, max_length=200)
     lead_time_days: int | None = None
     active: bool | None = None
     vendor_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
 
 
+class CategoryCreateIn(BaseModel):
+    name: str = Field(max_length=100)
+    parent_id: uuid.UUID | None = None
+
+
+class CategoryUpdateIn(BaseModel):
+    name: str | None = Field(default=None, max_length=100)
+    # Sent as null: move to the top level.
+    parent_id: uuid.UUID | None = None
+    move: Literal["up", "down"] | None = None
+
+
 class OrderLineIn(BaseModel):
     material_id: uuid.UUID
+    # The size or type, for a material that comes in several.
+    variant: str | None = Field(default=None, max_length=60)
     vendor_id: uuid.UUID
     quantity: Decimal
     note: str | None = Field(default=None, max_length=300)

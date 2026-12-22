@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../api/materialsApi", () => ({
-  materialsApi: { changeDeliveryDate: vi.fn(), updateDraft: vi.fn(), sendDraft: vi.fn(), discardDraft: vi.fn(), addImage: vi.fn(), removeImage: vi.fn(), image: vi.fn(), directory: vi.fn(), placeOrder: vi.fn(), orders: vi.fn(), addMaterial: vi.fn(), updateMaterial: vi.fn(), recordDelivery: vi.fn(), cancelOrder: vi.fn(), recordResponse: vi.fn() },
+  materialsApi: { addCategory: vi.fn(), updateCategory: vi.fn(), deleteCategory: vi.fn(), changeDeliveryDate: vi.fn(), updateDraft: vi.fn(), sendDraft: vi.fn(), discardDraft: vi.fn(), addImage: vi.fn(), removeImage: vi.fn(), image: vi.fn(), directory: vi.fn(), placeOrder: vi.fn(), orders: vi.fn(), addMaterial: vi.fn(), updateMaterial: vi.fn(), recordDelivery: vi.fn(), cancelOrder: vi.fn(), recordResponse: vi.fn() },
 }));
 
 import { materialsApi } from "../../api/materialsApi";
@@ -10,10 +10,10 @@ import { MaterialsPage } from "./MaterialsPage";
 
 const directory = {
   materials: [
-    { id: "m-cement", name: "Cement", unit: "bag", specification: "OPC 53", category: "Civil", lead_time_days: 1, active: true, vendor_ids: ["v-cement"] },
-    { id: "m-tile", name: "Floor tile", unit: "box", specification: "600 x 600 mm", category: "Flooring", lead_time_days: 5, active: true, vendor_ids: ["v-tile"] },
+    { id: "m-cement", name: "Cement", unit: "bag", specification: "OPC 53", category_id: null, variants: [], lead_time_days: 1, active: true, vendor_ids: ["v-cement"] },
+    { id: "m-tile", name: "Floor tile", unit: "box", specification: "600 x 600 mm", category_id: null, variants: [], lead_time_days: 5, active: true, vendor_ids: ["v-tile"] },
   ],
-  categories: ["Civil", "Flooring"],
+  categories: [],
   units: ["bag", "box", "piece"],
   vendors: [
     { id: "v-cement", name: "Shree Cement", blocked: false, has_contact: true },
@@ -264,5 +264,114 @@ describe("Materials: moving a sent order", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Send new date" }));
     await waitFor(() => expect(materialsApi.changeDeliveryDate).toHaveBeenCalledWith("s1", "2026-12-30", "Slab late"));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+});
+
+const electrical = {
+  ...directory,
+  materials: [
+    ...directory.materials,
+    { id: "m-conduit", name: "Conduit", unit: "piece", specification: null, category_id: "c-conduits", variants: ["20 mm", "25 mm", "32 mm"], lead_time_days: 1, active: true, vendor_ids: ["v-cement"] },
+    { id: "m-mcb", name: "Single-Pole MCB", unit: "piece", specification: null, category_id: "c-mcb", variants: ["6A", "16A"], lead_time_days: 1, active: true, vendor_ids: ["v-tile"] },
+  ],
+  categories: [
+    { id: "c-elec", name: "Electrical", parent_id: null, position: 1, depth: 1 },
+    { id: "c-routing", name: "Containment & routing", parent_id: "c-elec", position: 1, depth: 2 },
+    { id: "c-conduits", name: "Conduits & Sleeves", parent_id: "c-routing", position: 1, depth: 3 },
+    { id: "c-dist", name: "Distribution & protection", parent_id: "c-elec", position: 2, depth: 2 },
+    { id: "c-mcb", name: "MCB & Accessories", parent_id: "c-dist", position: 1, depth: 3 },
+    { id: "c-plumbing", name: "Plumbing", parent_id: null, position: 2, depth: 1 },
+  ],
+};
+
+describe("Materials: categories and sizes", () => {
+  it("shows materials shelf by shelf and orders a size", async () => {
+    materialsApi.directory.mockResolvedValue(electrical);
+    materialsApi.placeOrder.mockResolvedValue({ orders: [order()] });
+    render(<MaterialsPage/>);
+    fireEvent.change(await screen.findByLabelText("Delivery date"), { target: { value: "2026-12-24" } });
+    // Each category the materials sit in is a shelf; an empty category (Plumbing) is left out.
+    expect(screen.getByRole("region", { name: "Containment & routing › Conduits & Sleeves" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Plumbing/ })).not.toBeInTheDocument();
+
+    const chips = () => within(screen.getByRole("group", { name: "Category" }));
+    fireEvent.click(chips().getByRole("button", { name: "Electrical 2" }));
+    fireEvent.click(chips().getByRole("button", { name: "Containment & routing 1" }));
+    expect(chips().getByRole("button", { name: "Conduits & Sleeves 1" })).toBeInTheDocument();
+    expect(screen.queryByText("Single-Pole MCB")).not.toBeInTheDocument();
+    expect(screen.getByText("Conduit")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "25 mm of Conduit" }));
+    fireEvent.click(screen.getByRole("button", { name: "32 mm of Conduit" }));
+    expect(screen.getByRole("button", { name: "25 mm of Conduit" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(screen.getByLabelText("Quantity - Conduit · 25 mm"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("Quantity - Conduit · 32 mm"), { target: { value: "4" } });
+    // One vendor for every size of the material.
+    expect(screen.getByLabelText("Vendor - Conduit")).toHaveValue("v-cement");
+
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByText("Conduit · 25 mm")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Place order" }));
+    await waitFor(() => expect(materialsApi.placeOrder).toHaveBeenCalledWith(expect.objectContaining({
+      items: [
+        { material_id: "m-conduit", variant: "25 mm", vendor_id: "v-cement", quantity: "10", note: null },
+        { material_id: "m-conduit", variant: "32 mm", vendor_id: "v-cement", quantity: "4", note: null },
+      ],
+    })));
+  });
+
+  it("finds a material by its size and category", async () => {
+    materialsApi.directory.mockResolvedValue(electrical);
+    onDesktop();
+    render(<MaterialsPage/>);
+    fireEvent.change(await screen.findByPlaceholderText("Search material"), { target: { value: "mcb 16a" } });
+    expect(screen.getByText("Single-Pole MCB")).toBeInTheDocument();
+    expect(screen.queryByText("Conduit")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "16A of Single-Pole MCB" }));
+    const panel = screen.getByRole("complementary", { name: "Your order" });
+    expect(within(panel).getByLabelText("Quantity - Single-Pole MCB · 16A")).toBeInTheDocument();
+  });
+
+  it("adds a material with its category and sizes", async () => {
+    materialsApi.directory.mockResolvedValue(electrical);
+    materialsApi.addMaterial.mockImplementation(payload => Promise.resolve({ id: "m-pipe", ...payload, active: true, image_ids: [] }));
+    window.history.replaceState({}, "", "/?tab=materials&view=directory");
+    render(<MaterialsPage/>);
+    fireEvent.click(await screen.findByRole("button", { name: "Add material" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "PVC Conduit" } });
+    fireEvent.change(within(dialog).getByLabelText("Category"), { target: { value: "c-conduits" } });
+    const sizes = within(dialog).getByLabelText("Sizes / types");
+    fireEvent.change(sizes, { target: { value: "25 mm" } });
+    fireEvent.keyDown(sizes, { key: "Enter" });
+    fireEvent.paste(sizes, { clipboardData: { getData: () => "32 mm / 40 mm, 25 MM" } });
+    expect(within(dialog).getByRole("button", { name: "Remove 40 mm" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove 32 mm" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(materialsApi.addMaterial).toHaveBeenCalledWith(expect.objectContaining({
+      name: "PVC Conduit", category_id: "c-conduits", variants: ["25 mm", "40 mm"],
+    })));
+  });
+
+  it("lets an Admin or PM add a sub-category", async () => {
+    materialsApi.directory.mockResolvedValue(electrical);
+    materialsApi.addCategory.mockResolvedValue({ id: "c-new", categories: [...electrical.categories, { id: "c-new", name: "Pipes", parent_id: "c-plumbing", position: 1, depth: 2 }] });
+    window.history.replaceState({}, "", "/?tab=materials&view=directory");
+    render(<MaterialsPage/>);
+    fireEvent.click(await screen.findByRole("button", { name: "Categories" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "New sub-category in Plumbing" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "New sub-category in Plumbing" }), { target: { value: "Pipes" } });
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "New sub-category in Plumbing" }).at(-1));
+    await waitFor(() => expect(materialsApi.addCategory).toHaveBeenCalledWith({ name: "Pipes", parent_id: "c-plumbing" }));
+    expect(await within(dialog).findByText("Pipes")).toBeInTheDocument();
+  });
+
+  it("hides category changes from staff who can't make them", async () => {
+    materialsApi.directory.mockResolvedValue({ ...electrical, can_manage: false });
+    window.history.replaceState({}, "", "/?tab=materials&view=directory");
+    render(<MaterialsPage/>);
+    await screen.findByRole("button", { name: "Add material" });
+    expect(screen.queryByRole("button", { name: "Categories" })).not.toBeInTheDocument();
   });
 });

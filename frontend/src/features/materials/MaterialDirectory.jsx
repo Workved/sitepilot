@@ -1,16 +1,39 @@
 import { useMemo, useState } from "react";
-import { Eye, EyeOff, Package, Pencil, Plus, Search } from "lucide-react";
+import { Eye, EyeOff, FolderTree, Package, Pencil, Plus, Search, X } from "lucide-react";
 import { Button, EmptyState, Modal, Pill } from "../../components/ui";
 import { cn } from "../../utils/cn";
 import { materialsApi } from "../../api/materialsApi";
-import { matchesSearch } from "./cart";
+import { addSizes, categoryAndBelow, categoryCounts, categoryIndex, categoryLabel, matchesSearch, sectionsFor } from "./cart";
+import { CategoryChips, CategorySelect, ManageCategories } from "./Categories";
 import { MaterialThumb, PhotoPicker, PhotoViewer, savePhotos } from "./MaterialPhotos";
 
 const inputClass = "h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-[15px] text-slate-950 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10";
 
+// Sizes as chips. Enter (or a comma) adds what was typed; pasting
+// "20 mm / 25 mm / 32 mm" adds all three.
+function SizesInput({ value, onChange, t }) {
+  const [text, setText] = useState("");
+  const commit = () => { if (text.trim()) { onChange(addSizes(value, text)); setText(""); } };
+  return <div className="grid gap-1.5 text-sm text-slate-700">
+    <label htmlFor="material-sizes">{t("sizes")}</label>
+    <p className="text-[13px] text-slate-500">{t("sizes_hint")}</p>
+    <div className="flex min-h-11 flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1.5 focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-600/10">
+      {value.map(size => <span key={size} className="flex h-8 items-center gap-1 rounded-lg bg-slate-100 pl-2.5 pr-1 text-[13px] text-slate-800">
+        {size}
+        <button type="button" onClick={() => onChange(value.filter(item => item !== size))} aria-label={t("remove_size", { size })} className="grid size-6 place-items-center rounded-md text-slate-500 hover:bg-white hover:text-rose-700"><X size={13}/></button>
+      </span>)}
+      <input id="material-sizes" value={text} maxLength={400} placeholder={value.length ? "" : t("sizes_placeholder")}
+        onChange={event => setText(event.target.value)} onBlur={commit}
+        onKeyDown={event => { if (event.key === "Enter" || event.key === ",") { event.preventDefault(); commit(); } else if (event.key === "Backspace" && !text && value.length) onChange(value.slice(0, -1)); }}
+        onPaste={event => { const pasted = event.clipboardData?.getData("text") || ""; if (/\s\/\s|[,;\n]/.test(pasted)) { event.preventDefault(); onChange(addSizes(value, `${text}${pasted}`)); setText(""); } }}
+        className="h-8 min-w-[10rem] flex-1 bg-transparent px-1.5 text-[15px] text-slate-950 outline-none"/>
+    </div>
+  </div>;
+}
+
 function MaterialForm({ material, directory, t, onClose, onSaved }) {
   const [form, setForm] = useState(() => ({
-    name: material?.name || "", category: material?.category || "", unit: material?.unit || directory.units[0],
+    name: material?.name || "", category_id: material?.category_id || null, variants: material?.variants || [], unit: material?.unit || directory.units[0],
     specification: material?.specification || "", lead_time_days: material?.lead_time_days ?? 1, vendor_ids: material?.vendor_ids || [],
   }));
   const [photos, setPhotos] = useState(() => ({ keep: material?.image_ids || [], add: [] }));
@@ -27,7 +50,7 @@ function MaterialForm({ material, directory, t, onClose, onSaved }) {
     event.preventDefault();
     setSaving(true);
     setError("");
-    const payload = { ...form, name: form.name.trim(), category: form.category.trim() || null, specification: form.specification.trim() || null, lead_time_days: Number(form.lead_time_days) || 0 };
+    const payload = { ...form, name: form.name.trim(), specification: form.specification.trim() || null, lead_time_days: Number(form.lead_time_days) || 0 };
     let saved;
     try {
       saved = material ? await materialsApi.updateMaterial(material.id, payload) : await materialsApi.addMaterial(payload);
@@ -58,13 +81,14 @@ function MaterialForm({ material, directory, t, onClose, onSaved }) {
           <select value={form.unit} onChange={event => set({ unit: event.target.value })} className={inputClass}>{directory.units.map(unit => <option key={unit} value={unit}>{unit}</option>)}</select>
         </label>
         <label className="grid gap-1.5 text-sm text-slate-700">{t("category")}
-          <input list="material-categories" maxLength={100} value={form.category} onChange={event => set({ category: event.target.value })} placeholder={t("category_placeholder")} className={inputClass}/>
-          <datalist id="material-categories">{directory.categories.map(name => <option key={name} value={name}/>)}</datalist>
+          <CategorySelect categories={directory.categories} value={form.category_id} onChange={category_id => set({ category_id })} t={t}/>
+          {!directory.can_manage && <span className="text-[12px] text-slate-500">{t("category_hint_staff")}</span>}
         </label>
         <label className="grid gap-1.5 text-sm text-slate-700">{t("lead_time")}
           <input type="number" min={0} max={365} inputMode="numeric" value={form.lead_time_days} onChange={event => set({ lead_time_days: event.target.value })} className={inputClass}/>
         </label>
       </div>
+      <SizesInput value={form.variants} onChange={variants => set({ variants })} t={t}/>
       <PhotoPicker materialId={material?.id} value={photos} onChange={setPhotos} t={t}/>
       <fieldset className="grid gap-2">
         <legend className="text-sm text-slate-700">{t("usual_vendors")}</legend>
@@ -101,14 +125,22 @@ function Actions({ material, t, onEdit, onToggle }) {
   </div>;
 }
 
-export function MaterialDirectory({ directory, t, desktop, onChanged }) {
+export function MaterialDirectory({ directory, t, desktop, onChanged, onCategoriesChanged }) {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   const [editing, setEditing] = useState(null); // null | "new" | material
   const [viewing, setViewing] = useState(null);
+  const [managing, setManaging] = useState(false);
   const [error, setError] = useState("");
   const vendorsById = useMemo(() => Object.fromEntries(directory.vendors.map(v => [v.id, v])), [directory.vendors]);
-  const shown = directory.materials.filter(material => (!category || material.category === category) && matchesSearch(material, query));
+  const index = useMemo(() => categoryIndex(directory.categories), [directory.categories]);
+  const counts = useMemo(() => categoryCounts(index, directory.materials), [index, directory.materials]);
+  // A category that was just removed falls back to "All".
+  const selected = category && index.byId[category] ? category : "";
+  const inCategory = selected ? categoryAndBelow(index, selected) : null;
+  const shown = directory.materials.filter(material => (!inCategory || inCategory.has(material.category_id)) && matchesSearch(material, query, categoryLabel(index, material.category_id)));
+  const sections = sectionsFor(index, shown, selected);
+  const sectioned = sections.length > 1 || Boolean(sections[0]?.id);
   const vendorNames = material => material.vendor_ids.map(id => vendorsById[id]?.name).filter(Boolean).join(", ");
   const manage = directory.can_manage;
 
@@ -124,7 +156,9 @@ export function MaterialDirectory({ directory, t, desktop, onChanged }) {
       {!material.active && <Pill tone="gray" className="normal-case">{t("hidden")}</Pill>}
     </div>
     {material.specification && <p className="truncate text-[13px] text-slate-500">{material.specification}</p>}
+    {material.variants?.length > 0 && <p className="mt-0.5 line-clamp-2 text-[12px] text-slate-500"><span className="text-slate-700">{t("sizes_count", { count: material.variants.length })}:</span> {material.variants.join(" · ")}</p>}
   </div>;
+  const sectionHeading = section => (section.id ? [section.group, section.label].filter(Boolean).join(" › ") : t("uncategorised"));
 
   return <section className="grid gap-4" aria-label={t("tab_directory")}>
     <div className="flex flex-wrap items-center gap-2">
@@ -133,12 +167,13 @@ export function MaterialDirectory({ directory, t, desktop, onChanged }) {
         <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500"/>
         <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t("search_materials")} autoComplete="off" className={cn(inputClass, "pl-10 lg:h-10 lg:text-sm")}/>
       </label>
-      {desktop && directory.categories.length > 0 && <select aria-label={t("category")} value={category} onChange={event => setCategory(event.target.value)} className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800">
-        <option value="">{t("all_categories")}</option>{directory.categories.map(item => <option key={item} value={item}>{item}</option>)}
-      </select>}
       {desktop && <span className="text-[13px] text-slate-500">{t("materials_count", { count: shown.length })}</span>}
-      <Button className="ml-auto" onClick={() => setEditing("new")}><Plus size={17}/>{t("add_material")}</Button>
+      <div className="ml-auto flex gap-2">
+        {manage && <Button variant="secondary" onClick={() => setManaging(true)}><FolderTree size={16}/>{t("manage_categories")}</Button>}
+        <Button onClick={() => setEditing("new")}><Plus size={17}/>{t("add_material")}</Button>
+      </div>
     </div>
+    <CategoryChips index={index} counts={counts} selected={selected} onSelect={setCategory} t={t} desktop={desktop} showEmpty={manage} total={directory.materials.length}/>
     {!desktop && <p className="-mt-2 text-[13px] text-slate-500">{t("materials_count", { count: directory.materials.length })}</p>}
     {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">{error}</p>}
 
@@ -157,34 +192,41 @@ export function MaterialDirectory({ directory, t, desktop, onChanged }) {
                   {manage && <th className="w-24 px-4 py-3"><span className="sr-only">{t("edit")}</span></th>}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-line">
-                {shown.map(material => <tr key={material.id} className={cn("align-middle hover:bg-slate-50/60", !material.active && "bg-slate-50/80")}>
+              {sections.map(section => <tbody key={section.id || "other"} className="divide-y divide-line border-b border-line last:border-b-0">
+                {sectioned && <tr className="bg-slate-50/70"><th colSpan={manage ? 6 : 5} scope="colgroup" className="px-4 py-2 text-left text-[13px] font-medium text-slate-700">{sectionHeading(section)} <span className="font-normal text-slate-400">{section.materials.length}</span></th></tr>}
+                {section.materials.map(material => <tr key={material.id} className={cn("align-middle hover:bg-slate-50/60", !material.active && "bg-slate-50/80")}>
                   <td className="px-4 py-3"><div className="flex items-center gap-3"><Thumb material={material} t={t} onView={setViewing} className="size-12"/>{name(material)}</div></td>
                   <td className="px-3 py-3 text-slate-700">{material.unit}</td>
-                  <td className="px-3 py-3 text-slate-700">{material.category || <span className="text-slate-400">—</span>}</td>
+                  <td className="px-3 py-3 text-slate-700">{material.category_id && index.byId[material.category_id] ? categoryLabel(index, material.category_id) : <span className="text-slate-400">—</span>}</td>
                   <td className="px-3 py-3 tabular-nums text-slate-700">{t(material.lead_time_days === 1 ? "days_notice_short_one" : "days_notice_short", { days: material.lead_time_days })}</td>
                   <td className="max-w-[260px] px-3 py-3 text-slate-700">{vendorNames(material) || <span className="text-slate-400">{t("vendors_none")}</span>}</td>
                   {manage && <td className="px-4 py-3"><Actions material={material} t={t} onEdit={setEditing} onToggle={toggleHidden}/></td>}
                 </tr>)}
-                {shown.length === 0 && <tr><td colSpan={manage ? 6 : 5} className="px-4 py-10 text-center text-slate-500">{t("no_match")}</td></tr>}
-              </tbody>
+              </tbody>)}
+              {shown.length === 0 && <tbody><tr><td colSpan={manage ? 6 : 5} className="px-4 py-10 text-center text-slate-500">{t("no_match")}</td></tr></tbody>}
             </table>
           </div>
-        : <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-white">
-            {shown.map(material => <li key={material.id} className={cn("flex items-start gap-3 px-4 py-3", !material.active && "bg-slate-50")}>
-              <Thumb material={material} t={t} onView={setViewing} className="size-14"/>
-              <div className="min-w-0 flex-1">
-                {name(material)}
-                <p className="text-[13px] text-slate-500">{[material.unit, material.category, t(material.lead_time_days === 1 ? "lead_days_one" : "lead_days", { days: material.lead_time_days })].filter(Boolean).join(" · ")}</p>
-                <p className="mt-0.5 text-[13px] text-slate-600">{vendorNames(material) || t("vendors_none")}</p>
-              </div>
-              {manage && <Actions material={material} t={t} onEdit={setEditing} onToggle={toggleHidden}/>}
-            </li>)}
-            {shown.length === 0 && <li className="px-4 py-6 text-center text-sm text-slate-500">{t("no_match")}</li>}
-          </ul>}
+        : <div className="grid gap-4">
+            {sections.map(section => <section key={section.id || "other"} className="grid gap-1.5" aria-label={sectioned ? sectionHeading(section) : undefined}>
+              {sectioned && <h3 className="px-1 text-[13px] text-slate-700">{sectionHeading(section)} <span className="text-slate-400">{section.materials.length}</span></h3>}
+              <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-white">
+                {section.materials.map(material => <li key={material.id} className={cn("flex items-start gap-3 px-4 py-3", !material.active && "bg-slate-50")}>
+                  <Thumb material={material} t={t} onView={setViewing} className="size-14"/>
+                  <div className="min-w-0 flex-1">
+                    {name(material)}
+                    <p className="text-[13px] text-slate-500">{[material.unit, t(material.lead_time_days === 1 ? "lead_days_one" : "lead_days", { days: material.lead_time_days })].filter(Boolean).join(" · ")}</p>
+                    <p className="mt-0.5 text-[13px] text-slate-600">{vendorNames(material) || t("vendors_none")}</p>
+                  </div>
+                  {manage && <Actions material={material} t={t} onEdit={setEditing} onToggle={toggleHidden}/>}
+                </li>)}
+              </ul>
+            </section>)}
+            {shown.length === 0 && <p className="rounded-2xl border border-line bg-white px-4 py-6 text-center text-sm text-slate-500">{t("no_match")}</p>}
+          </div>}
 
     {editing && <MaterialForm material={editing === "new" ? null : editing} directory={directory} t={t} onClose={() => setEditing(null)}
       onSaved={(saved, photoError) => { setEditing(null); setError(photoError); onChanged(saved); }}/>}
     {viewing && <PhotoViewer material={viewing} t={t} onClose={() => setViewing(null)}/>}
+    {managing && <ManageCategories categories={directory.categories} counts={counts} t={t} onClose={() => setManaging(false)} onChanged={onCategoriesChanged}/>}
   </section>;
 }

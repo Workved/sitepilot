@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { AlertTriangle, ArrowLeft, Check, CheckCircle2, MapPin, Minus, Plus, Search, ShoppingCart, Trash2, X } from "lucide-react";
 import { Button, EmptyState } from "../../components/ui";
 import { cn } from "../../utils/cn";
 import { materialsApi } from "../../api/materialsApi";
 import { formatDate } from "./OrdersList";
 import { MaterialThumb, PhotoViewer } from "./MaterialPhotos";
-import { cartProblem, groupByVendor, matchesSearch, orderableVendor, suggestedVendorId, tooSoon, validQuantity, vendorChoices } from "./cart";
+import { CategoryChips, Section } from "./Categories";
+import { cartProblem, categoryAndBelow, categoryCounts, categoryIndex, categoryLabel, groupByVendor, lineKey, lineName, matchesSearch, orderableVendor, sectionsFor, suggestedVendorId, tooSoon, validQuantity, vendorChoices } from "./cart";
 
 const controlClass = "h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-[15px] text-slate-950 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10";
 const compactClass = "h-10 text-sm";
@@ -51,14 +52,58 @@ function LeadWarning({ material, t }) {
 }
 
 function meta(material) {
-  return [material.specification, material.unit, material.category].filter(Boolean).join(" · ");
+  return [material.specification, material.unit].filter(Boolean).join(" · ");
 }
+
+// The sizes a material comes in; tapping one puts that size in the order
+// (or takes it out).
+function SizeChips({ material, lines, onToggle, t, compact }) {
+  const chosen = new Set(lines.map(line => (line.variant || "").toLowerCase()));
+  return <div className="grid gap-1.5">
+    <p className="text-[12px] text-slate-500">{t("pick_size")}</p>
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label={`${t("sizes")} - ${material.name}`}>
+      {material.variants.map(size => {
+        const on = chosen.has(size.toLowerCase());
+        return <button key={size} type="button" aria-pressed={on} onClick={() => onToggle(material, size)} aria-label={t("size_of", { size, name: material.name })}
+          className={cn("flex items-center gap-1 rounded-lg px-2.5 tabular-nums transition", compact ? "h-8 text-[13px]" : "h-10 text-sm",
+            on ? "bg-slate-950 text-white" : "bg-white text-slate-800 ring-1 ring-slate-200 hover:bg-slate-50 hover:ring-slate-300")}>
+          {on && <Check size={13} aria-hidden="true"/>}{size}
+        </button>;
+      })}
+    </div>
+  </div>;
+}
+
+const hasSizes = material => (material.variants || []).length > 0;
 
 // ---- phone ----------------------------------------------------------------
 
-function MaterialRow({ material, line, vendors, vendorsById, warn, onAdd, onChange, onRemove, onView, t }) {
+function MaterialRow({ material, lines, vendors, vendorsById, warn, onAdd, onToggleSize, onChange, onVendor, onRemove, onView, t }) {
   const photos = material.image_ids?.length || 0;
   const thumb = <MaterialThumb material={material} className="size-12 rounded-xl"/>;
+  const line = lines[0];
+  if (hasSizes(material)) {
+    const vendorId = line?.vendorId || "";
+    return <li className={cn("rounded-2xl border bg-white p-3.5", line ? "border-slate-950" : "border-line")}>
+      <div className="flex items-start gap-3">
+        {photos ? <button type="button" onClick={() => onView(material)} aria-label={t("see_photos", { name: material.name })} className="shrink-0">{thumb}</button> : thumb}
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[15px] text-slate-950">{material.name}</h3>
+          <p className="text-[13px] text-slate-500">{meta(material)}</p>
+          {warn && <LeadWarning material={material} t={t}/>}
+        </div>
+      </div>
+      <div className="mt-3"><SizeChips material={material} lines={lines} onToggle={onToggleSize} t={t}/></div>
+      {line && <div className="mt-3 grid gap-2 border-t border-line pt-3">
+        {lines.map(item => <div key={item.key} className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2">
+          <span className="truncate text-sm text-slate-950">{item.variant}</span>
+          <QuantityInput value={item.quantity} unit={material.unit} onChange={quantity => onChange(item.key, { quantity })} label={`${t("quantity")} - ${lineName(material.name, item.variant)}`}/>
+        </div>)}
+        <VendorSelect material={material} vendors={vendors} value={vendorId} onChange={next => onVendor(material.id, next)} t={t} label={`${t("vendor")} - ${material.name}`}/>
+        {vendorId && !orderableVendor(vendorsById[vendorId]) && <p className="text-[13px] text-rose-700">{t("problem_vendor")}</p>}
+      </div>}
+    </li>;
+  }
   return <li className={cn("rounded-2xl border bg-white p-3.5", line ? "border-slate-950" : "border-line")}>
     <div className="flex items-start gap-3">
       {photos ? <button type="button" onClick={() => onView(material)} aria-label={t("see_photos", { name: material.name })} className="shrink-0">{thumb}</button> : thumb}
@@ -68,12 +113,12 @@ function MaterialRow({ material, line, vendors, vendorsById, warn, onAdd, onChan
         {warn && <LeadWarning material={material} t={t}/>}
       </div>
       {line
-        ? <button type="button" onClick={onRemove} aria-label={`${t("remove")} ${material.name}`} className="grid size-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-700"><Trash2 size={18}/></button>
+        ? <button type="button" onClick={() => onRemove(line.key)} aria-label={`${t("remove")} ${material.name}`} className="grid size-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-700"><Trash2 size={18}/></button>
         : <Button variant="secondary" onClick={() => onAdd(material)} aria-label={`${t("add")} ${material.name}`}><Plus size={16}/>{t("add")}</Button>}
     </div>
     {line && <div className="mt-3 grid gap-2 sm:grid-cols-2">
-      <QuantityInput value={line.quantity} unit={material.unit} onChange={quantity => onChange({ quantity })} label={`${t("quantity")} - ${material.name}`}/>
-      <VendorSelect material={material} vendors={vendors} value={line.vendorId} onChange={vendorId => onChange({ vendorId })} t={t} label={`${t("vendor")} - ${material.name}`}/>
+      <QuantityInput value={line.quantity} unit={material.unit} onChange={quantity => onChange(line.key, { quantity })} label={`${t("quantity")} - ${material.name}`}/>
+      <VendorSelect material={material} vendors={vendors} value={line.vendorId} onChange={vendorId => onVendor(material.id, vendorId)} t={t} label={`${t("vendor")} - ${material.name}`}/>
       {line.vendorId && !orderableVendor(vendorsById[line.vendorId]) && <p className="text-[13px] text-rose-700 sm:col-span-2">{t("problem_vendor")}</p>}
     </div>}
   </li>;
@@ -81,23 +126,36 @@ function MaterialRow({ material, line, vendors, vendorsById, warn, onAdd, onChan
 
 // ---- desktop --------------------------------------------------------------
 
-function MaterialCard({ material, inOrder, warn, onAdd, onRemove, onView, t }) {
+// A card in the catalogue. Materials with photos show the photo on top;
+// without one the card stays compact, so a long list is easy to scan.
+function MaterialCard({ material, lines, warn, onAdd, onToggleSize, onRemove, onView, t }) {
   const photos = material.image_ids?.length || 0;
+  const inOrder = lines.length > 0;
+  const sized = hasSizes(material);
+  const badge = inOrder && <span className="flex w-fit items-center gap-1 rounded-full bg-slate-950 px-2.5 py-1 text-[12px] text-white"><Check size={12} aria-hidden="true"/>{sized ? t("in_order_count", { count: lines.length }) : t("in_order")}</span>;
   const image = <MaterialThumb material={material} className="aspect-[16/10] w-full" iconSize={28}/>;
   return <li className={cn("flex flex-col overflow-hidden rounded-2xl border bg-white transition", inOrder ? "border-slate-950 ring-1 ring-slate-950" : "border-line hover:border-slate-300 hover:shadow-[0_6px_20px_rgba(21,23,26,.06)]")}>
-    <div className="relative">
-      {photos ? <button type="button" onClick={() => onView(material)} aria-label={t("see_photos", { name: material.name })} className="block w-full">{image}</button> : image}
+    {photos > 0 && <div className="relative">
+      <button type="button" onClick={() => onView(material)} aria-label={t("see_photos", { name: material.name })} className="block w-full">{image}</button>
       {photos > 1 && <span className="absolute bottom-2 right-2 rounded-md bg-slate-950/70 px-1.5 py-0.5 text-[11px] text-white">{photos}</span>}
-      {inOrder && <span className="absolute left-2 top-2 flex items-center gap-1 rounded-full bg-slate-950 px-2.5 py-1 text-[12px] text-white"><Check size={12} aria-hidden="true"/>{t("in_order")}</span>}
-    </div>
+      {badge && <span className="absolute left-2 top-2">{badge}</span>}
+    </div>}
     <div className="flex flex-1 flex-col p-3.5">
-      <h3 className="text-[15px] leading-snug text-slate-950">{material.name}</h3>
-      <p className="mt-0.5 text-[13px] text-slate-500">{meta(material)}</p>
+      <div className="flex items-start gap-2.5">
+        {!photos && <MaterialThumb material={material} className="size-10 rounded-lg" iconSize={16}/>}
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[15px] leading-snug text-slate-950">{material.name}</h3>
+          <p className="mt-0.5 text-[13px] text-slate-500">{meta(material)}</p>
+        </div>
+      </div>
+      {!photos && badge && <div className="mt-2">{badge}</div>}
       {warn && <LeadWarning material={material} t={t}/>}
       <div className="mt-auto pt-3">
-        {inOrder
-          ? <Button variant="secondary" className="w-full" onClick={onRemove} aria-label={`${t("remove")} ${material.name}`}><X size={15}/>{t("remove")}</Button>
-          : <Button className="w-full" onClick={() => onAdd(material)} aria-label={`${t("add")} ${material.name}`}><Plus size={16}/>{t("add_to_order")}</Button>}
+        {sized
+          ? <SizeChips compact material={material} lines={lines} onToggle={onToggleSize} t={t}/>
+          : inOrder
+            ? <Button variant="secondary" className="w-full" onClick={() => onRemove(lines[0].key)} aria-label={`${t("remove")} ${material.name}`}><X size={15}/>{t("remove")}</Button>
+            : <Button className="w-full" onClick={() => onAdd(material)} aria-label={`${t("add")} ${material.name}`}><Plus size={16}/>{t("add_to_order")}</Button>}
       </div>
     </div>
   </li>;
@@ -105,18 +163,19 @@ function MaterialCard({ material, inOrder, warn, onAdd, onRemove, onView, t }) {
 
 function CartLine({ line, vendors, vendorsById, onChange, onRemove, t }) {
   const material = line.material;
+  const name = lineName(material.name, line.variant);
   return <li className="grid gap-2 py-3">
     <div className="flex items-start gap-2.5">
       <MaterialThumb material={material} className="size-10 rounded-lg" iconSize={15}/>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-slate-950">{material.name}</p>
+        <p className="truncate text-sm text-slate-950">{material.name}{line.variant && <span className="ml-1.5 rounded-md bg-slate-100 px-1.5 py-0.5 text-[12px] text-slate-700">{line.variant}</span>}</p>
         {material.specification && <p className="truncate text-[12px] text-slate-500">{material.specification}</p>}
       </div>
-      <button type="button" onClick={onRemove} aria-label={`${t("remove")} ${material.name} - ${t("your_order")}`} className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-700"><Trash2 size={15}/></button>
+      <button type="button" onClick={onRemove} aria-label={`${t("remove")} ${name} - ${t("your_order")}`} className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-700"><Trash2 size={15}/></button>
     </div>
     <div className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-2">
-      <QuantityInput compact value={line.quantity} unit={material.unit} onChange={quantity => onChange({ quantity })} label={`${t("quantity")} - ${material.name}`}/>
-      <VendorSelect compact material={material} vendors={vendors} value={line.vendorId} onChange={vendorId => onChange({ vendorId })} t={t} label={`${t("vendor")} - ${material.name}`}/>
+      <QuantityInput compact value={line.quantity} unit={material.unit} onChange={quantity => onChange({ quantity })} label={`${t("quantity")} - ${name}`}/>
+      <VendorSelect compact material={material} vendors={vendors} value={line.vendorId} onChange={vendorId => onChange({ vendorId })} t={t} label={`${t("vendor")} - ${name}`}/>
     </div>
     {line.vendorId && !orderableVendor(vendorsById[line.vendorId]) && <p className="text-[12px] text-rose-700">{t("problem_vendor")}</p>}
   </li>;
@@ -149,11 +208,22 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
   const [placed, setPlaced] = useState([]);
   const [viewing, setViewing] = useState(null);
 
-  const materials = directory.materials.filter(material => material.active);
+  const [toggled, setToggled] = useState({}); // section id -> open / closed, once someone taps it
+
+  const materials = useMemo(() => directory.materials.filter(material => material.active), [directory.materials]);
   const materialsById = useMemo(() => Object.fromEntries(directory.materials.map(m => [m.id, m])), [directory.materials]);
   const vendorsById = useMemo(() => Object.fromEntries(directory.vendors.map(v => [v.id, v])), [directory.vendors]);
-  const lineFor = materialId => lines.find(line => line.materialId === materialId);
-  const shown = materials.filter(material => (!category || material.category === category) && matchesSearch(material, query));
+  const index = useMemo(() => categoryIndex(directory.categories || []), [directory.categories]);
+  const counts = useMemo(() => categoryCounts(index, materials), [index, materials]);
+  const linesOf = materialId => lines.filter(line => line.materialId === materialId);
+  const inCategory = category ? categoryAndBelow(index, category) : null;
+  const shown = materials.filter(material => (!inCategory || inCategory.has(material.category_id)) && matchesSearch(material, query, categoryLabel(index, material.category_id)));
+  const sections = sectionsFor(index, shown, category);
+  // Headings only when there is something to split; a short list stays open.
+  const sectioned = sections.length > 1 || Boolean(sections[0]?.id);
+  const openByDefault = Boolean(query.trim()) || sections.length <= 6;
+  const isOpen = id => toggled[`${category}:${id}`] ?? openByDefault;
+  const toggle = id => setToggled(current => ({ ...current, [`${category}:${id}`]: !isOpen(id) }));
   const groups = groupByVendor(lines, materialsById, vendorsById);
   const vendorCount = groups.filter(group => group.vendorId).length;
   const problem = lines.length && !projectId ? "project" : lines.length && !deliveryDate ? "date" : cartProblem(lines, vendorsById);
@@ -162,9 +232,19 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
   const warnFor = material => Boolean(deliveryDate) && tooSoon(material, directory.today, deliveryDate);
   const cartText = lines.length === 1 ? t("cart_summary_one", { vendors: vendorCount }) : t("cart_summary", { items: lines.length, vendors: vendorCount });
 
-  const add = material => setLines(current => [...current, { materialId: material.id, quantity: "", vendorId: suggestedVendorId(material, vendorsById), note: "" }]);
-  const change = (materialId, changes) => setLines(current => current.map(line => line.materialId === materialId ? { ...line, ...changes } : line));
-  const remove = materialId => setLines(current => current.filter(line => line.materialId !== materialId));
+  // Another size of a material already in the order goes to the same vendor.
+  const add = (material, variant = null) => setLines(current => [...current, {
+    key: lineKey(material.id, variant), materialId: material.id, variant, quantity: "", note: "",
+    vendorId: current.find(line => line.materialId === material.id)?.vendorId ?? suggestedVendorId(material, vendorsById),
+  }]);
+  const toggleSize = (material, variant) => {
+    const key = lineKey(material.id, variant);
+    if (lines.some(line => line.key === key)) setLines(current => current.filter(line => line.key !== key));
+    else add(material, variant);
+  };
+  const change = (key, changes) => setLines(current => current.map(line => line.key === key ? { ...line, ...changes } : line));
+  const changeVendor = (materialId, vendorId) => setLines(current => current.map(line => line.materialId === materialId ? { ...line, vendorId } : line));
+  const remove = key => setLines(current => current.filter(line => line.key !== key));
   const placeLabel = vendorCount > 1 ? t("place_orders", { count: vendorCount }) : t("place_order");
 
   async function place() {
@@ -173,7 +253,7 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
     try {
       const result = await materialsApi.placeOrder({
         project_id: projectId, delivery_date: deliveryDate, notes: notes.trim() || null,
-        items: lines.map(line => ({ material_id: line.materialId, vendor_id: line.vendorId, quantity: line.quantity, note: line.note || null })),
+        items: lines.map(line => ({ material_id: line.materialId, ...(line.variant ? { variant: line.variant } : {}), vendor_id: line.vendorId, quantity: line.quantity, note: line.note || null })),
       });
       setPlaced(result.orders);
       setStep("done");
@@ -210,11 +290,23 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
       <Search size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500"/>
       <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t("search_materials")} autoComplete="off" className={cn(controlClass, desktop && compactClass, "pl-10")}/>
     </label>
-    {directory.categories.length > 0 && <div className={cn("flex gap-1.5", desktop ? "flex-wrap" : "-mx-1 overflow-x-auto px-1 pb-1")} role="group" aria-label={t("category")}>
-      {[["", t("all_categories")], ...directory.categories.map(name => [name, name])].map(([value, label]) => <button key={value || "all"} type="button" aria-pressed={category === value} onClick={() => setCategory(value)}
-        className={cn("h-9 shrink-0 rounded-full px-3.5 text-[13px]", category === value ? "bg-slate-950 text-white" : "bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50")}>{label}</button>)}
+    {sectioned && sections.length > 1 && <div className="ml-auto flex gap-1">
+      <button type="button" onClick={() => setToggled(Object.fromEntries(sections.map(section => [`${category}:${section.id}`, true])))} className="h-9 rounded-lg px-2.5 text-[13px] text-slate-600 hover:bg-slate-100 hover:text-slate-950">{t("expand_all")}</button>
+      <button type="button" onClick={() => setToggled(Object.fromEntries(sections.map(section => [`${category}:${section.id}`, false])))} className="h-9 rounded-lg px-2.5 text-[13px] text-slate-600 hover:bg-slate-100 hover:text-slate-950">{t("collapse_all")}</button>
     </div>}
   </div>;
+  const chips = <CategoryChips index={index} counts={counts} selected={category} onSelect={setCategory} t={t} desktop={desktop} total={materials.length}/>;
+
+  // The catalogue, shelf by shelf. `render` draws one shelf's materials.
+  const shelves = render => sectioned
+    ? <div className="grid gap-2">{sections.map((section, at) => <Fragment key={section.id || "other"}>
+        {section.group && section.group !== sections[at - 1]?.group && <h2 className={cn("px-1 text-[12px] font-medium uppercase tracking-[0.06em] text-slate-500", at > 0 && "mt-4")}>{section.group}</h2>}
+        <Section section={section} t={t} open={isOpen(section.id)} onToggle={() => toggle(section.id)}
+          inOrder={lines.filter(line => section.materials.some(material => material.id === line.materialId)).length}>
+          {render(section.materials)}
+        </Section>
+      </Fragment>)}</div>
+    : render(shown);
 
   const noMaterials = <EmptyState title={t("no_materials")} description={t("no_materials_hint")} action={<Button variant="secondary" onClick={onGoToDirectory}>{t("tab_directory")}</Button>}/>;
   const notListed = <button type="button" onClick={onGoToDirectory} className="text-[13px] text-slate-500 underline underline-offset-2 hover:text-slate-800">{t("not_listed")}</button>;
@@ -226,11 +318,12 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
     return <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]">
       <section className="grid min-w-0 gap-4" aria-label={t("tab_order")}>
         {filters}
+        {chips}
         {materials.length === 0 ? noMaterials : <>
-          <ul className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3" aria-label={t("title")}>
-            {shown.map(material => <MaterialCard key={material.id} material={material} inOrder={Boolean(lineFor(material.id))} warn={warnFor(material)} t={t}
-              onAdd={add} onRemove={() => remove(material.id)} onView={setViewing}/>)}
-          </ul>
+          {shelves(list => <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3" aria-label={t("title")}>
+            {list.map(material => <MaterialCard key={material.id} material={material} lines={linesOf(material.id)} warn={warnFor(material)} t={t}
+              onAdd={add} onToggleSize={toggleSize} onRemove={remove} onView={setViewing}/>)}
+          </ul>)}
           {shown.length === 0 && <p className="py-10 text-center text-sm text-slate-500">{t("no_match")}</p>}
           <div className="text-center">{notListed}</div>
         </>}
@@ -249,8 +342,8 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
               <div className="border-b border-line py-4">{orderFields}</div>
               {cartLines.length === 0
                 ? <p className="py-10 text-center text-sm text-slate-500">{t("cart_empty")}</p>
-                : <ul className="divide-y divide-line">{cartLines.map(line => <CartLine key={line.materialId} line={line} vendors={directory.vendors} vendorsById={vendorsById} t={t}
-                    onChange={changes => change(line.materialId, changes)} onRemove={() => remove(line.materialId)}/>)}</ul>}
+                : <ul className="divide-y divide-line">{cartLines.map(line => <CartLine key={line.key} line={line} vendors={directory.vendors} vendorsById={vendorsById} t={t}
+                    onChange={changes => change(line.key, changes)} onRemove={() => remove(line.key)}/>)}</ul>}
               {cartLines.length > 0 && <label className="grid gap-1.5 border-t border-line py-4 text-sm text-slate-700">{t("order_note")}
                 <textarea value={notes} onChange={event => setNotes(event.target.value)} maxLength={1000} rows={2} placeholder={t("order_note_placeholder")}
                   className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"/>
@@ -283,8 +376,8 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
       </div>
       {groups.map(group => <article key={group.vendorId || "none"} className="rounded-2xl border border-line bg-white">
         <header className="border-b border-line px-4 py-3 text-[15px] text-slate-950">{group.vendor?.name || <span className="text-rose-700">{t("no_vendor_yet")}</span>}</header>
-        <ul className="divide-y divide-line">{group.lines.map(line => <li key={line.materialId} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-          <span className="min-w-0 text-slate-800">{line.material?.name}{line.material?.specification ? <span className="text-slate-500"> · {line.material.specification}</span> : null}</span>
+        <ul className="divide-y divide-line">{group.lines.map(line => <li key={line.key} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
+          <span className="min-w-0 text-slate-800">{lineName(line.material?.name, line.variant)}{line.material?.specification ? <span className="text-slate-500"> · {line.material.specification}</span> : null}</span>
           <span className="shrink-0 tabular-nums text-slate-950">{line.quantity || 0} {line.material?.unit}</span>
         </li>)}</ul>
       </article>)}
@@ -301,14 +394,17 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
   return <section className="grid gap-4" aria-label={t("tab_order")}>
     {orderFields}
     {filters}
+    {chips}
     {materials.length === 0
       ? noMaterials
-      : <ul className="grid gap-2" aria-label={t("title")}>
-          {shown.map(material => <MaterialRow key={material.id} material={material} line={lineFor(material.id)} vendors={directory.vendors} vendorsById={vendorsById}
-            warn={warnFor(material)} onAdd={add} onChange={changes => change(material.id, changes)} onRemove={() => remove(material.id)} onView={setViewing} t={t}/>)}
-          {shown.length === 0 && <li className="py-6 text-center text-sm text-slate-500">{t("no_match")}</li>}
-          <li className="py-2 text-center">{notListed}</li>
-        </ul>}
+      : <>
+        {shelves(list => <ul className="grid gap-2" aria-label={t("title")}>
+          {list.map(material => <MaterialRow key={material.id} material={material} lines={linesOf(material.id)} vendors={directory.vendors} vendorsById={vendorsById}
+            warn={warnFor(material)} onAdd={add} onToggleSize={toggleSize} onChange={change} onVendor={changeVendor} onRemove={remove} onView={setViewing} t={t}/>)}
+        </ul>)}
+        {shown.length === 0 && <p className="py-6 text-center text-sm text-slate-500">{t("no_match")}</p>}
+        <p className="py-2 text-center">{notListed}</p>
+      </>}
 
     {/* Sits above the phone's bottom navigation bar (AppLayout), which is fixed below lg. */}
     {lines.length > 0 && <div className="sticky bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-20 rounded-2xl border border-line bg-white/95 p-3 shadow-[0_10px_30px_rgba(21,23,26,.12)] backdrop-blur">
