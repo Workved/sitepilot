@@ -124,7 +124,7 @@ class MaterialReminderTests(step3.TaskMaterialDraftTests):
         buttons = [c["parameters"][0]["payload"] for c in render_components(spec, {**event.payload, "project_name": "P"}) if c.get("sub_type") == "quick_reply"]
         self.assertEqual(buttons, [f"ORDERCONFIRM {sent['code']}", f"ORDERDELAY {sent['code']}"])
         with patch.object(settings, "whatsapp_templates_v2", True):
-            self.assertEqual(spec.meta_template_name, "material_delivery_tomorrow")
+            self.assertEqual(spec.meta_template_name, "material_delivery_tomorrow_1")
             self.assertIsNone(resolve_for("material_order.delivery_reminder", "staff"))
 
         result = self.vendor_says(CEMENT_PHONE, f"ORDERCONFIRM {sent['code']}", "wamid-c1")

@@ -69,6 +69,9 @@ class Template:
     fields: tuple[str, ...]
     link: str | None = None  # key of LINKS, or None for no Open button
     quick_replies: tuple[str, ...] = field(default=())
+    # A PDF as the header instead of "Project: {{1}}" (the full item list of
+    # a long material order); the project name then goes in the body.
+    document_header: bool = False
 
     @property
     def body_text(self) -> str:
@@ -317,17 +320,6 @@ TEMPLATES: list[Template] = [
     ),
     # ---- material orders (Materials tab) --------------------------------
     Template(
-        "material_order_new", "Vendor primary contact", "material_order.placed",
-        "📦 New material order",
-        "Order: {{1}}\nDeliver on: {{2}}\nSite: {{3}}\nItems ({{4}}): {{5}}\nSite contact: {{6}}\nNote: {{7}}\n\n"
-        "Please accept or decline this order.",
-        ("MO1042", "24 Dec 2026", "Sector 62, Noida", "2", "Cement (OPC 53) - 50 bag; Sand - 2 brass",
-         "Ravi Kumar, +91 98100 12345", "Deliver before 10 AM"),
-        ("Order number", "Delivery date", "Site address", "Number of items", "Items and quantities",
-         "Supervisor name and phone", "Order note (or -)"),
-        quick_replies=("Accept", "Decline"),
-    ),
-    Template(
         "material_order_cancelled", "Vendor primary contact", "material_order.cancelled",
         "❎ Material order cancelled",
         "Order: {{1}}\nWas due on: {{2}}\nReason: {{3}}\nSite contact: {{4}}\n\n"
@@ -355,17 +347,6 @@ TEMPLATES: list[Template] = [
         ("Order number", "Task code and name", "Task start date", "Vendor (or Not picked yet)", "Number of items",
          "Items and quantities", "Days' notice the vendor needs"),
         link="materials",
-    ),
-    Template(
-        "material_delivery_tomorrow", "Vendor primary contact", "material_order.delivery_reminder",
-        "🚚 Material delivery due tomorrow",
-        "Order: {{1}}\nDeliver on: {{2}}\nSite: {{3}}\nItems ({{4}}): {{5}}\nSite contact: {{6}}\n\n"
-        "Please confirm that you will deliver on time.",
-        ("MO1042", "24 Dec 2026", "Sector 62, Noida", "2", "Cement (OPC 53) - 50 bag; Sand - 2 brass",
-         "Ravi Kumar, +91 98100 12345"),
-        ("Order number", "Delivery date", "Site address", "Number of items", "Items and quantities",
-         "Supervisor name and phone"),
-        quick_replies=("Will deliver", "Can't deliver"),
     ),
     Template(
         "material_order_changed", "Vendor primary contact", "material_order.changed",
@@ -433,6 +414,94 @@ TEMPLATES: list[Template] = [
 ]
 
 
+# ---- material orders: one template per item count ---------------------------
+# A template field can't hold line breaks, so each item gets its own "•"
+# line: a variant per count (1-5). Longer orders use the _list variant: four
+# items, "+N more", and the full list as an attached PDF.
+_ITEM_SAMPLES = ("Cement (OPC 53) - 50 bag", "River sand - 2 brass", "Aggregate 20 mm - 3 brass", "Red bricks - 2000 piece", "TMT bar 12 mm - 40 piece")
+_MORE_SAMPLE = "3"
+
+
+def _bullets(first: int, count: int) -> str:
+    return "\n".join(f"• {{{{{first + i}}}}}" for i in range(count))
+
+
+def _item_variants(name, audience, trigger, title, head, head_samples, head_fields, closing, quick_replies) -> list[Template]:
+    variants = []
+    first = len(head_fields) + 1
+    for count in range(1, 6):
+        variants.append(Template(
+            f"{name}_{count}", audience, f"{trigger} ({count} item{'s' if count > 1 else ''})", title,
+            f"{head}\n\nItems:\n{_bullets(first, count)}\n\n{closing}",
+            head_samples + _ITEM_SAMPLES[:count], head_fields + tuple(f"Item {i + 1}" for i in range(count)),
+            quick_replies=quick_replies,
+        ))
+    # 6+ items: project name moves into the body, the PDF is the header.
+    list_head = "Project: {{1}}\n" + re.sub(r"\{\{(\d+)\}\}", lambda m: f"{{{{{int(m.group(1)) + 1}}}}}", head)
+    count_at = len(head_fields) + 2
+    variants.append(Template(
+        f"{name}_list", audience, f"{trigger} (6+ items, PDF list)", title,
+        f"{list_head}\n\nItems ({{{{{count_at}}}}}):\n{_bullets(count_at + 1, 4)}\n"
+        f"And {{{{{count_at + 5}}}}} more, in the attached PDF.\n\n{closing}",
+        ("Futurex Office",) + head_samples + ("7",) + _ITEM_SAMPLES[:4] + (_MORE_SAMPLE,),
+        ("Project name",) + head_fields + ("Number of items",) + tuple(f"Item {i + 1}" for i in range(4)) + ("Number of items not listed",),
+        quick_replies=quick_replies, document_header=True,
+    ))
+    return variants
+
+
+TEMPLATES += _item_variants(
+    "material_order_new", "Vendor primary contact", "material_order.placed", "📦 New material order",
+    "Order: {{1}}\nDeliver on: {{2}}\nSite: {{3}}\nSite contact: {{4}}\nNote: {{5}}",
+    ("MO1042", "24 Dec 2026", "Sector 62, Noida", "Ravi Kumar, +91 98100 12345", "Deliver before 10 AM"),
+    ("Order number", "Delivery date", "Site address", "Supervisor name and phone", "Order note (or -)"),
+    "Please accept or decline this order.", ("Accept", "Decline"),
+)
+TEMPLATES += _item_variants(
+    "material_delivery_tomorrow", "Vendor primary contact", "material_order.delivery_reminder", "🚚 Material delivery due tomorrow",
+    "Order: {{1}}\nDeliver on: {{2}}\nSite: {{3}}\nSite contact: {{4}}",
+    ("MO1042", "24 Dec 2026", "Sector 62, Noida", "Ravi Kumar, +91 98100 12345"),
+    ("Order number", "Delivery date", "Site address", "Supervisor name and phone"),
+    "Please confirm that you will deliver on time.", ("Will deliver", "Can't deliver"),
+)
+
+# ---- material orders: the answer to a vendor's tap ----------------------------
+TEMPLATES += [
+    Template(
+        "material_order_accepted_reply", "Vendor contact who tapped", "vendor_reply.order_accepted",
+        "✅ Order accepted",
+        "Order: {{1}}\nDeliver on: {{2}}\nSite: {{3}}\nSite contact: {{4}}\n\n"
+        "Thank you. The site team has been told. You will get a reminder the day before delivery.",
+        ("MO1042", "24 Dec 2026", "Sector 62, Noida", "Ravi Kumar, +91 98100 12345"),
+        ("Order number", "Delivery date", "Site address", "Supervisor name and phone"),
+    ),
+    Template(
+        "material_order_declined_reply", "Vendor contact who tapped", "vendor_reply.order_declined",
+        "❌ Order declined",
+        "Order: {{1}}\nWas due on: {{2}}\nSite contact: {{3}}\n\n"
+        "The site team has been told and will call you if needed.",
+        ("MO1042", "24 Dec 2026", "Ravi Kumar, +91 98100 12345"),
+        ("Order number", "Delivery date", "Supervisor name and phone"),
+    ),
+    Template(
+        "material_delivery_confirmed_reply", "Vendor contact who tapped", "vendor_reply.order_delivery_confirmed",
+        "🚚 Delivery confirmed",
+        "Order: {{1}}\nDeliver on: {{2}}\nSite: {{3}}\nSite contact: {{4}}\n\n"
+        "Thank you. The site team knows you are coming.",
+        ("MO1042", "24 Dec 2026", "Sector 62, Noida", "Ravi Kumar, +91 98100 12345"),
+        ("Order number", "Delivery date", "Site address", "Supervisor name and phone"),
+    ),
+    Template(
+        "material_delivery_delayed_reply", "Vendor contact who tapped", "vendor_reply.order_delivery_delayed",
+        "⚠️ Delivery delay noted",
+        "Order: {{1}}\nWas due on: {{2}}\nSite contact: {{3}}\n\n"
+        "The site team has been told and will call you to agree a new date.",
+        ("MO1042", "24 Dec 2026", "Ravi Kumar, +91 98100 12345"),
+        ("Order number", "Delivery date", "Supervisor name and phone"),
+    ),
+]
+
+
 def check(template: Template) -> list[str]:
     """Meta's own rules, checked before anything is sent."""
     errors = []
@@ -455,9 +524,14 @@ def check(template: Template) -> list[str]:
     return errors
 
 
-def build_request(template: Template) -> dict:
+def build_request(template: Template, header_handle: str = "SAMPLE_PDF_HANDLE") -> dict:
+    header = (
+        {"type": "HEADER", "format": "DOCUMENT", "example": {"header_handle": [header_handle]}}
+        if template.document_header else
+        {"type": "HEADER", "format": "TEXT", "text": HEADER, "example": {"header_text": [HEADER_SAMPLE]}}
+    )
     components: list[dict] = [
-        {"type": "HEADER", "format": "TEXT", "text": HEADER, "example": {"header_text": [HEADER_SAMPLE]}},
+        header,
         {"type": "BODY", "text": template.body_text, "example": {"body_text": [list(template.samples)]}},
         {"type": "FOOTER", "text": FOOTER},
     ]
@@ -471,6 +545,51 @@ def build_request(template: Template) -> dict:
     if buttons:
         components.append({"type": "BUTTONS", "buttons": buttons})
     return {"name": template.name, "language": LANGUAGE, "category": CATEGORY, "components": components}
+
+
+def _sample_pdf() -> bytes:
+    """A one-page PDF for Meta's review of document-header templates."""
+    text = "BT /F1 18 Tf 72 760 Td (Material order MO1042 - full item list) Tj ET"
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        f"<< /Length {len(text)} >>\nstream\n{text}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, offsets = "%PDF-1.4\n", []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+    return out.encode()
+
+
+def upload_sample_pdf(token: str, version: str) -> str | None:
+    """Meta's Resumable Upload API: the handle a document header's example needs."""
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    ok, data = graph("GET", f"https://graph.facebook.com/{version}/debug_token?input_token={token}", token)
+    app_id = (data.get("data") or {}).get("app_id") if ok else None
+    if not app_id:
+        print(f"Could not find the Meta app id: {data.get('message')}")
+        return None
+    pdf = _sample_pdf()
+    ok, data = graph("POST", f"https://graph.facebook.com/{version}/{app_id}/uploads?file_name=item-list.pdf"
+                             f"&file_length={len(pdf)}&file_type=application/pdf", token)
+    if not ok:
+        print(f"Could not start the sample upload: {data.get('message')}")
+        return None
+    try:
+        with urlopen(Request(f"https://graph.facebook.com/{version}/{data['id']}", data=pdf, method="POST",
+                             headers={"Authorization": f"OAuth {token}", "file_offset": "0"}), timeout=60) as response:
+            return json.loads(response.read()).get("h")
+    except HTTPError as exc:
+        print(f"Sample upload failed: {exc.read().decode(errors='replace')}")
+        return None
 
 
 def read_env(key: str) -> str:
@@ -552,9 +671,14 @@ def main() -> int:
                 print(f"{template.name:30} {row['status']:10} {row['category']}{extra}")
         return 0
 
+    handle = "SAMPLE_PDF_HANDLE"
+    if any(t.document_header for t in selected):
+        handle = upload_sample_pdf(token, read_env("WHATSAPP_API_VERSION") or "v21.0")
+        if not handle:
+            return 1
     failures = 0
     for template in selected:
-        ok, data = graph("POST", base, token, build_request(template))
+        ok, data = graph("POST", base, token, build_request(template, handle))
         if ok:
             print(f"{template.name}: submitted (status={data.get('status')}, category={data.get('category')})")
         else:

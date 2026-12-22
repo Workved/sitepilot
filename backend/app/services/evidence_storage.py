@@ -11,6 +11,7 @@ rather than pulling in a storage SDK for three calls.
 
 from __future__ import annotations
 
+import json
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -82,3 +83,24 @@ def delete(storage_key: str) -> None:
             raise EvidenceStorageError("Evidence storage rejected the delete.", exc.code) from exc
     except (URLError, TimeoutError) as exc:
         raise EvidenceStorageError("Evidence storage is temporarily unavailable.", 503) from exc
+
+
+def signed_url(storage_key: str, expires_in: int = 3600) -> str:
+    """A time-limited public link to one object, for a service that must
+    fetch the file itself (WhatsApp's document header)."""
+    url, secret_key = _configuration()
+    headers = {"apikey": secret_key, "Authorization": f"Bearer {secret_key}", "Content-Type": "application/json"}
+    try:
+        with urlopen(
+            Request(f"{url}/storage/v1/object/sign/{_BUCKET}/{storage_key}", data=json.dumps({"expiresIn": expires_in}).encode(),
+                    headers=headers, method="POST"),
+            timeout=30,
+        ) as response:
+            signed = json.loads(response.read()).get("signedURL") or ""
+    except HTTPError as exc:
+        raise EvidenceStorageError("Evidence storage could not sign the link.", exc.code) from exc
+    except (URLError, TimeoutError) as exc:
+        raise EvidenceStorageError("Evidence storage is temporarily unavailable.", 503) from exc
+    if not signed:
+        raise EvidenceStorageError("Evidence storage returned no link.")
+    return f"{url}/storage/v1{signed}"

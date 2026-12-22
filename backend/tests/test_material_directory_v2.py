@@ -30,7 +30,7 @@ from app.routes.materials_v2 import router as materials_router
 from app.services.inbound_message import InboundMessageService
 from app.services.materials import MaterialService, ist_today, items_text
 from app.services.message_dispatch import MessageDispatchService
-from app.services.message_templates import render_components, resolve_for
+from app.services.message_templates import pick_item_variant, render_components, resolve_for
 from app.template_models import V2Template, V2TemplateTask, V2TemplateVersion
 from app.vendor_models import V2Vendor, V2VendorContact
 
@@ -442,7 +442,7 @@ class MaterialDirectoryTests(unittest.TestCase):
         self.assertEqual(buttons, ["ORDERACCEPT MO1001", "ORDERDECLINE MO1001"])
         # With v2 on (as in production) staff never get the vendor's order.
         with patch.object(settings, "whatsapp_templates_v2", True):
-            self.assertEqual(resolve_for("material_order.placed", "vendor").meta_template_name, "material_order_new")
+            self.assertEqual(resolve_for("material_order.placed", "vendor").meta_template_name, "material_order_new_1")
             self.assertIsNone(resolve_for("material_order.placed", "staff"))
 
     def test_download_header_survives_any_file_name(self):
@@ -452,6 +452,60 @@ class MaterialDirectoryTests(unittest.TestCase):
         header.encode("latin-1")  # what Starlette does with every header
         self.assertEqual(header, "attachment; filename=\"Screenshot at 12.42.57_PM x.png\"; filename*=UTF-8''Screenshot%20at%2012.42.57%E2%80%AFPM%20x.png")
         self.assertTrue(attachment_disposition("सीमेंट.png").startswith('attachment; filename="______.png"'))
+
+    # ---- items as bullets, a PDF for long orders, replies as templates -----------
+
+    def order_with(self, count):
+        lines = [{"material_id": self.material_id(name=f"Material {n}"), "vendor_id": str(CEMENT_CO), "quantity": n + 1} for n in range(count)]
+        response = self.place(lines)
+        self.assertEqual(response.status_code, 201, response.text)
+        return self.events("material_order.placed")[-1]
+
+    def vendor_components(self, event, extra=None):
+        spec = pick_item_variant(event.event_type, resolve_for(event.event_type, "vendor"), event.payload)
+        return spec, render_components(spec, {**event.payload, "project_name": "P", **(extra or {})})
+
+    def test_each_item_gets_its_own_line(self):
+        event = self.order_with(3)
+        self.assertEqual(event.payload["item_variant"], "3")
+        self.assertEqual([event.payload[f"item_{n}"] for n in (1, 2, 3)], ["Material 0 - 1 bag", "Material 1 - 2 bag", "Material 2 - 3 bag"])
+        with patch.object(settings, "whatsapp_templates_v2", True):
+            spec, components = self.vendor_components(event)
+        self.assertEqual(spec.meta_template_name, "material_order_new_3")
+        body = next(c for c in components if c["type"] == "body")["parameters"]
+        self.assertEqual([p["text"] for p in body[-3:]], ["Material 0 - 1 bag", "Material 1 - 2 bag", "Material 2 - 3 bag"])
+
+    def test_long_orders_list_four_items_and_attach_the_full_list(self):
+        stored = {}
+        with patch("app.services.evidence_storage.write", side_effect=lambda key, data, kind: stored.update({key: data})):
+            event = self.order_with(7)
+        payload = event.payload
+        self.assertEqual((payload["item_variant"], payload["items_more"], payload["item_4"]), ("list", "3", "Material 3 - 4 bag"))
+        self.assertTrue(stored[payload["items_pdf_key"]].startswith(b"%PDF"))
+        with patch.object(settings, "whatsapp_templates_v2", True), \
+             patch("app.services.evidence_storage.signed_url", return_value="https://files.example/items.pdf?token=x"):
+            spec = pick_item_variant(event.event_type, resolve_for(event.event_type, "vendor"), payload)
+            with self.Session() as session:
+                fields = MessageDispatchService(session)._send_time_fields(event, spec)
+        self.assertEqual(spec.meta_template_name, "material_order_new_list")
+        header = render_components(spec, fields)[0]
+        self.assertEqual(header["parameters"][0]["document"], {"link": "https://files.example/items.pdf?token=x", "filename": f"{payload['order_ref']} item list.pdf"})
+
+    def test_if_the_pdf_cant_be_stored_the_rest_go_on_the_last_line(self):
+        with patch("app.services.evidence_storage.write", side_effect=RuntimeError("storage down")):
+            event = self.order_with(7)
+        self.assertEqual(event.payload["item_variant"], "5")
+        self.assertEqual(event.payload["item_5"], "Material 4 - 5 bag; Material 5 - 6 bag; Material 6 - 7 bag")
+
+    def test_the_answer_to_a_vendors_tap_is_a_template(self):
+        order = self.one_order()
+        with self.Session() as session:
+            InboundMessageService(session).process("wamid-r1", CEMENT_PHONE, f"ORDERACCEPT {order['code']}")
+        reply = self.events("vendor_reply.order_accepted")[0]
+        with patch.object(settings, "whatsapp_templates_v2", True):
+            spec = resolve_for(reply.event_type, "vendor")
+        self.assertEqual((spec.meta_template_name, spec.session_text), ("material_order_accepted_reply", None))
+        self.assertEqual(spec.variable_order, ("order_ref", "delivery_date_label", "site_address", "site_contact"))
 
     def test_long_item_lists_are_cut_for_whatsapp(self):
         items = [MaterialOrderItem(material_name=f"Material number {n}", unit="piece", quantity=n + 1) for n in range(60)]

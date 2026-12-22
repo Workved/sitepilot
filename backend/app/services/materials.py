@@ -47,6 +47,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+import logging
+
 from app.config import settings
 from app.execution_models import FileObject, Task
 from app.material_models import (
@@ -62,10 +64,13 @@ from app.material_models import (
 from app.models import EmployeeProfile, User, UserRole
 from app.project_models import V2AuditEvent, V2Project, V2ProjectMembership
 from app.services import evidence_storage
+from app.services.message_templates import ITEM_VARIANTS, MAX_ITEM_LINES
 from app.services.outbox import OutboxService
 from app.services.template_reference_files import read_reference_bytes, validate_reference_file
 from app.services.vendor_blacklist import vendor_block_reason
 from app.vendor_models import V2Vendor, V2VendorContact
+
+logger = logging.getLogger(__name__)
 
 ADMIN_ROLES = {UserRole.super_admin, UserRole.admin}
 DIRECTORY_MANAGER_ROLES = ADMIN_ROLES | {UserRole.project_manager}
@@ -123,6 +128,12 @@ def format_quantity(value: Decimal | None) -> str | None:
 
 def date_label(value: date) -> str:
     return f"{value.day:02d} {value:%b %Y}"
+
+
+def item_line(item: MaterialOrderItem) -> str:
+    """"Cement (OPC 53) - 50 bag": one item, one "•" line in WhatsApp."""
+    name = f"{item.material_name} ({item.specification})" if item.specification else item.material_name
+    return f"{name} - {format_quantity(item.quantity)} {item.unit}"
 
 
 def items_text(items: list[MaterialOrderItem]) -> str:
@@ -886,6 +897,40 @@ class MaterialService:
 
     # ---- WhatsApp ----------------------------------------------------------------
 
+    def _item_lines(self, order: MaterialOrder, items: list[MaterialOrderItem]) -> dict:
+        """One "•" line per item for the vendor's message (see
+        message_templates.ITEM_VARIANTS). Past MAX_ITEM_LINES items: four
+        lines, the count of the rest, and the full list as a PDF in storage.
+        If the PDF can't be stored, the last line lists the rest in one line."""
+        lines = [item_line(item) for item in items]
+        if len(lines) <= MAX_ITEM_LINES:
+            return {"item_variant": str(max(1, len(lines))), **{f"item_{i}": line for i, line in enumerate(lines, start=1)}}
+        try:
+            key = self._store_items_pdf(order, items)
+        except Exception:
+            logger.exception("Could not store the item list PDF for %s; listing the rest in one line.", order.code)
+            rest = items_text(items[MAX_ITEM_LINES - 1:])
+            return {"item_variant": str(MAX_ITEM_LINES), **{f"item_{i}": line for i, line in enumerate(lines[:MAX_ITEM_LINES - 1], start=1)},
+                    f"item_{MAX_ITEM_LINES}": rest}
+        return {
+            "item_variant": "list", **{f"item_{i}": line for i, line in enumerate(lines[:4], start=1)},
+            "items_more": str(len(lines) - 4), "items_pdf_key": key, "items_pdf_filename": f"{order.code} item list.pdf",
+        }
+
+    def _store_items_pdf(self, order: MaterialOrder, items: list[MaterialOrderItem]) -> str:
+        from app.services.material_order_pdf import order_items_pdf
+
+        project = self.db.get(V2Project, order.project_id)
+        vendor = self.db.get(V2Vendor, order.vendor_id) if order.vendor_id else None
+        pdf = order_items_pdf(
+            order_code=order.code, project_name=project.name if project else "", site_address=project.site_address if project else "",
+            delivery_label=date_label(order.delivery_date), vendor_name=vendor.name if vendor else "",
+            items=[(item.material_name, item.specification or "", format_quantity(item.quantity), item.unit) for item in items],
+        )
+        key = f"material-orders/{order.id}/items-{uuid.uuid4().hex[:8]}.pdf"
+        evidence_storage.write(key, pdf, "application/pdf")
+        return key
+
     def _emit(self, order: MaterialOrder, event_type: str, extra: dict | None = None, idempotency_key: str | None = None) -> None:
         if not settings.material_order_whatsapp_enabled:
             return
@@ -897,6 +942,7 @@ class MaterialService:
             "delivery_date_label": date_label(order.delivery_date),
             "item_count": str(len(items)), "items_label": items_text(items),
             "order_notes": order.notes or "-", "reason": order.cancel_reason or "-",
+            **(self._item_lines(order, items) if event_type in ITEM_VARIANTS else {}),
             **(extra or {}),
         }
         OutboxService(self.db).emit(
