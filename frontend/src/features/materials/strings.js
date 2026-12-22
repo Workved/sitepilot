@@ -151,6 +151,15 @@ const STRINGS = {
     photo_of: "Photo of {name}",
     see_photos: "See photos of {name}",
     photo_error: "A photo couldn't be saved.",
+    // moving a sent order, and the vendor's answer to "delivery tomorrow"
+    change_date: "Change delivery date",
+    change_date_title: "Change the delivery date of {code}",
+    change_date_hint: "The vendor gets the new date on WhatsApp and is asked to accept the order again.",
+    change_date_placeholder: "e.g. Slab is running late",
+    change_date_save: "Send new date",
+    date_same: "That is already the delivery date.",
+    delivery_confirmed: "Vendor confirmed they will deliver on time",
+    delivery_delayed: "Vendor said they can't deliver on time",
     // drafts from task materials
     status_draft: "Draft",
     filter_drafts: "Drafts",
@@ -322,6 +331,14 @@ const STRINGS = {
     discard_draft: "ड्राफ़्ट हटाएँ",
     discard_title: "{code} हटाएँ?",
     discard_hint: "यह ऑर्डर नहीं होगा। वेंडर को इसके बारे में कभी बताया नहीं गया।",
+    change_date: "डिलीवरी की तारीख बदलें",
+    change_date_title: "{code} की डिलीवरी की तारीख बदलें",
+    change_date_hint: "वेंडर को नई तारीख WhatsApp पर मिलेगी और उन्हें ऑर्डर फिर से स्वीकार करना होगा।",
+    change_date_placeholder: "जैसे स्लैब में देरी है",
+    change_date_save: "नई तारीख भेजें",
+    date_same: "डिलीवरी की तारीख पहले से यही है।",
+    delivery_confirmed: "वेंडर ने समय पर डिलीवरी की पुष्टि की",
+    delivery_delayed: "वेंडर ने कहा कि वे समय पर डिलीवरी नहीं कर पाएँगे",
   },
 };
 

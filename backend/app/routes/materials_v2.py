@@ -12,7 +12,7 @@ from app.auth import current_user
 from app.database import get_db
 from app.models import User
 from app.schemas.materials import (
-    DraftUpdateIn,
+    DeliveryDateIn, DraftUpdateIn,
     MaterialCreateIn,
     MaterialUpdateIn,
     OrderCancelIn,
@@ -92,6 +92,12 @@ def send_material_order_draft(order_id: uuid.UUID, actor: User = Depends(current
 @router.post("/material-orders/{order_id}/discard")
 def discard_material_order_draft(order_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
     return MaterialService(db).discard_draft(order_id, actor)
+
+
+@router.patch("/material-orders/{order_id}/delivery-date")
+def change_material_order_date(order_id: uuid.UUID, payload: DeliveryDateIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Move a sent order to another day; the vendor is asked to accept again."""
+    return MaterialService(db).change_delivery_date(order_id, actor, payload.delivery_date, payload.reason)
 
 
 @router.post("/material-orders/{order_id}/cancel")

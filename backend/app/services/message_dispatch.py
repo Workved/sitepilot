@@ -256,6 +256,18 @@ _ALL_MEMBERS_PROJECT_EVENTS: set[str] = {
 }
 
 
+# Material orders (app/services/materials.py, material_reminders.py): who
+# gets each event. Vendor events go to the vendor's primary contact.
+VENDOR_ORDER_EVENTS = (
+    "material_order.placed", "material_order.cancelled",
+    "material_order.delivery_reminder", "material_order.changed",
+)
+STAFF_ORDER_EVENTS = (
+    "material_order.vendor_responded", "material_order.draft_due",
+    "material_order.task_moved", "material_order.delivery_overdue",
+)
+
+
 @dataclass(frozen=True)
 class ProviderSendResult:
     """Outcome of one `WhatsAppProviderAdapter.send(...)` attempt."""
@@ -965,11 +977,11 @@ class MessageDispatchService:
             # vendor's answer goes to the project's PM and Supervisor.
             payload = event.payload or {}
             project_id = uuid.UUID(payload["project_id"]) if payload.get("project_id") else None
-            if event.event_type in ("material_order.placed", "material_order.cancelled"):
+            if event.event_type in VENDOR_ORDER_EVENTS:
                 vendor_id = payload.get("vendor_id")
                 if vendor_id:
                     recipients.extend(self._vendor_task_recipients(uuid.UUID(vendor_id), None))
-            elif event.event_type == "material_order.vendor_responded" and project_id is not None:
+            elif event.event_type in STAFF_ORDER_EVENTS and project_id is not None:
                 recipients.extend(self._resolve_pm_supervisor_recipients(project_id))
                 recipients = self._only_active_project_members(project_id, recipients)
             recipients = _unique_recipients(recipients)

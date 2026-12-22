@@ -84,6 +84,7 @@ class MaterialOrder(Base):
         CheckConstraint(f"status in {ORDER_STATUSES}", name="ck_v2_material_orders_status"),
         CheckConstraint("status <> 'cancelled' or cancelled_at is not null", name="ck_v2_material_orders_cancelled"),
         CheckConstraint("status in ('draft', 'cancelled') or vendor_id is not null", name="ck_v2_material_orders_vendor"),
+        CheckConstraint("delivery_reply is null or delivery_reply in ('confirmed', 'delayed')", name="ck_v2_material_orders_delivery_reply"),
         Index("ix_v2_material_orders_project", "project_id", "delivery_date"),
         Index("ix_v2_material_orders_vendor", "vendor_id"),
         {"schema": V2_SCHEMA},
@@ -112,6 +113,14 @@ class MaterialOrder(Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancelled_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     cancel_reason: Mapped[str | None] = mapped_column(Text)
+    # Reminders already queued (app/services/material_reminders.py); cleared
+    # when the delivery date moves.
+    draft_reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivery_reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivery_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The vendor's answer to "delivery due tomorrow": 'confirmed' or 'delayed'.
+    delivery_reply: Mapped[str | None] = mapped_column(Text)
+    delivery_replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

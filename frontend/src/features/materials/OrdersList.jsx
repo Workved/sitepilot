@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, CheckCircle2, ChevronDown, ClipboardList, Image as ImageIcon, MapPin, MessageCircle, PackageCheck, Send, ThumbsDown, ThumbsUp, Trash2, XCircle } from "lucide-react";
+import { CalendarClock, Camera, CheckCircle2, ChevronDown, ClipboardList, Image as ImageIcon, MapPin, MessageCircle, PackageCheck, Send, ThumbsDown, ThumbsUp, Trash2, XCircle } from "lucide-react";
 import { validQuantity } from "./cart";
 import { Button, EmptyState, Modal, Pill } from "../../components/ui";
 import { cn } from "../../utils/cn";
@@ -177,15 +177,48 @@ function ReasonModal({ title, hint, label, placeholder, confirmLabel, danger, mi
 // phone card and in the desktop side panel.
 function OrderDetails({ order, t, language, onChange, wide, vendors = [], today = "" }) {
   if (order.status === "draft") return <DraftDetails order={order} t={t} vendors={vendors} today={today} onChange={onChange}/>;
-  return <SentOrderDetails order={order} t={t} language={language} onChange={onChange} wide={wide}/>;
+  return <SentOrderDetails order={order} t={t} language={language} onChange={onChange} wide={wide} today={today}/>;
 }
 
-function SentOrderDetails({ order, t, language, onChange, wide }) {
+// Move a sent order to another day: the vendor gets the change on WhatsApp and accepts again.
+function DateModal({ order, t, today, onClose, onSaved }) {
+  const [value, setValue] = useState(order.delivery_date);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const problem = !value || value < today ? t("draft_problem_date") : value === order.delivery_date ? t("date_same") : "";
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      onSaved(await materialsApi.changeDeliveryDate(order.id, value, reason));
+    } catch (caught) {
+      setError(caught?.message || "Couldn't save.");
+      setBusy(false);
+    }
+  }
+  const input = "h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10";
+  return <Modal className="max-w-md" title={t("change_date_title", { code: order.code })} onClose={onClose}
+    footer={<div className="flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>{t("cancel")}</Button><Button loading={busy} disabled={Boolean(problem)} onClick={save}>{t("change_date_save")}</Button></div>}>
+    <div className="grid gap-3">
+      <p className="text-sm text-slate-600">{t("change_date_hint")}</p>
+      <label className="grid gap-1.5 text-sm text-slate-700">{t("delivery_date")}
+        <input type="date" min={today} value={value} onChange={event => setValue(event.target.value)} className={input}/>
+      </label>
+      <label className="grid gap-1.5 text-sm text-slate-700">{t("note_optional")}
+        <input value={reason} maxLength={300} onChange={event => setReason(event.target.value)} placeholder={t("change_date_placeholder")} className={input}/>
+      </label>
+      {(problem && value !== order.delivery_date || error) && <p role="alert" className="text-sm text-rose-700">{error || problem}</p>}
+    </div>
+  </Modal>;
+}
+
+function SentOrderDetails({ order, t, language, onChange, wide, today }) {
   const [dialog, setDialog] = useState(null); // delivery | cancel | accepted | declined
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef(null);
-  const actions = order.can_record_delivery || order.can_record_response || order.can_cancel || order.can_attach;
+  const actions = order.can_record_delivery || order.can_record_response || order.can_cancel || order.can_attach || order.can_change_date;
   const anyReceived = order.items.some(item => item.received_quantity !== null);
 
   async function upload(files) {
@@ -227,6 +260,8 @@ function SentOrderDetails({ order, t, language, onChange, wide }) {
       {order.notes && <div><dt className="inline text-slate-500">{t("order_notes")}: </dt><dd className="inline text-slate-800">{order.notes}</dd></div>}
       {order.placed_by_name && <div className="text-slate-500">{t("placed_by", { name: order.placed_by_name })} · {formatDate(order.placed_at, language)}</div>}
       {order.response_channel === "whatsapp" && <div className="flex items-center gap-1 text-emerald-700"><MessageCircle size={13} aria-hidden="true"/>{t("accepted_on_whatsapp")}</div>}
+      {order.delivery_reply === "confirmed" && <div className="flex items-center gap-1 text-emerald-700"><CheckCircle2 size={13} aria-hidden="true"/>{t("delivery_confirmed")}</div>}
+      {order.delivery_reply === "delayed" && <div className="flex items-center gap-1 text-rose-700"><CalendarClock size={13} aria-hidden="true"/>{t("delivery_delayed")}</div>}
       {order.response_note && <div><dt className="inline text-slate-500">{t("vendor_note")}: </dt><dd className="inline text-slate-800">{order.response_note}</dd></div>}
       {order.delivery_note && <div><dt className="inline text-slate-500">{t("delivery_note")}: </dt><dd className="inline text-slate-800">{order.delivery_note}</dd></div>}
       {order.cancel_reason && <div><dt className="inline text-slate-500">{t("cancel_reason")}: </dt><dd className="inline text-slate-800">{order.cancel_reason}</dd></div>}
@@ -243,8 +278,10 @@ function SentOrderDetails({ order, t, language, onChange, wide }) {
         <input ref={fileInput} type="file" accept="image/*,application/pdf" capture="environment" multiple className="sr-only" tabIndex={-1} aria-label={t("add_photo")} onChange={event => event.target.files?.length && upload([...event.target.files])}/>
         <Button variant="secondary" loading={uploading} onClick={() => fileInput.current?.click()}><Camera size={16}/>{t("add_photo")}</Button>
       </>}
+      {order.can_change_date && <Button variant="secondary" onClick={() => setDialog("date")}><CalendarClock size={16}/>{t("change_date")}</Button>}
       {order.can_cancel && <Button variant="ghost" className="text-rose-700" onClick={() => setDialog("cancel")}><XCircle size={16}/>{t("cancel_order")}</Button>}
     </div>}
+    {dialog === "date" && <DateModal order={order} t={t} today={today} onClose={() => setDialog(null)} onSaved={updated => { setDialog(null); onChange(updated); }}/>}
     {dialog === "delivery" && <DeliveryModal order={order} t={t} onClose={() => setDialog(null)} onSaved={updated => { setDialog(null); onChange(updated); }}/>}
     {dialog === "cancel" && <ReasonModal title={t("cancel_title", { code: order.code })} hint={t("cancel_hint")} label={t("reason")} placeholder={t("reason_placeholder")} confirmLabel={t("cancel_order")} danger minLength={4} t={t}
       onClose={() => setDialog(null)} onConfirm={async reason => { const updated = await materialsApi.cancelOrder(order.id, reason); setDialog(null); onChange(updated); }}/>}

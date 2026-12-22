@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../api/materialsApi", () => ({
-  materialsApi: { updateDraft: vi.fn(), sendDraft: vi.fn(), discardDraft: vi.fn(), addImage: vi.fn(), removeImage: vi.fn(), image: vi.fn(), directory: vi.fn(), placeOrder: vi.fn(), orders: vi.fn(), addMaterial: vi.fn(), updateMaterial: vi.fn(), recordDelivery: vi.fn(), cancelOrder: vi.fn(), recordResponse: vi.fn() },
+  materialsApi: { changeDeliveryDate: vi.fn(), updateDraft: vi.fn(), sendDraft: vi.fn(), discardDraft: vi.fn(), addImage: vi.fn(), removeImage: vi.fn(), image: vi.fn(), directory: vi.fn(), placeOrder: vi.fn(), orders: vi.fn(), addMaterial: vi.fn(), updateMaterial: vi.fn(), recordDelivery: vi.fn(), cancelOrder: vi.fn(), recordResponse: vi.fn() },
 }));
 
 import { materialsApi } from "../../api/materialsApi";
@@ -243,5 +243,26 @@ describe("Materials: drafts from task materials", () => {
     fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard draft" }));
     await waitFor(() => expect(materialsApi.discardDraft).toHaveBeenCalledWith("d1"));
+  });
+});
+
+describe("Materials: moving a sent order", () => {
+  it("sends a new delivery date to the vendor and shows their answer", async () => {
+    const sent = order({ id: "s1", code: "MO1009", status: "sent", delivery_date: "2026-12-28", can_change_date: true, delivery_reply: "delayed" });
+    materialsApi.orders.mockResolvedValue({ orders: [sent], draft_count: 0 });
+    materialsApi.changeDeliveryDate.mockResolvedValue({ ...sent, delivery_date: "2026-12-30", delivery_reply: null });
+    window.history.replaceState({}, "", "/?tab=materials&view=orders");
+    render(<MaterialsPage/>);
+    fireEvent.click(await screen.findByRole("button", { name: /MO1009/ }));
+    expect(screen.getByText("Vendor said they can't deliver on time")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Change delivery date" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Send new date" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Delivery date"), { target: { value: "2026-12-30" } });
+    fireEvent.change(within(dialog).getByLabelText("Note (optional)"), { target: { value: "Slab late" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send new date" }));
+    await waitFor(() => expect(materialsApi.changeDeliveryDate).toHaveBeenCalledWith("s1", "2026-12-30", "Slab late"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });

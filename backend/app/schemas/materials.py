@@ -73,3 +73,9 @@ class DraftUpdateIn(BaseModel):
     vendor_id: uuid.UUID | None = None
     notes: str | None = Field(default=None, max_length=1000)
     items: list[DraftLineIn] | None = Field(default=None, max_length=200)
+
+
+class DeliveryDateIn(BaseModel):
+    """Move a sent order's delivery date; the vendor is asked to accept again."""
+    delivery_date: date
+    reason: str | None = Field(default=None, max_length=300)

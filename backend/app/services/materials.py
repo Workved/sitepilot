@@ -83,6 +83,10 @@ STATUS_LABELS = {
     "partly_delivered": "Partly delivered", "delivered": "Delivered", "cancelled": "Cancelled",
 }
 RESPONSE_LABELS = {"accepted": "Order accepted", "declined": "Order declined"}
+# The vendor's answer to "delivery due tomorrow" (ORDERCONFIRM / ORDERDELAY).
+DELIVERY_REPLY_LABELS = {"confirmed": "Will deliver on time", "delayed": "Can't deliver on time"}
+# A sent order whose delivery date can still move.
+DATE_CHANGE_STATUSES = ("sent", "accepted")
 
 
 def _now() -> datetime:
@@ -500,6 +504,8 @@ class MaterialService:
                 "delivered_by_name": names.get(order.delivered_by), "delivery_note": order.delivery_note,
                 "cancelled_at": order.cancelled_at.isoformat() if order.cancelled_at else None,
                 "cancelled_by_name": names.get(order.cancelled_by), "cancel_reason": order.cancel_reason,
+                "delivery_reply": order.delivery_reply,
+                "delivery_replied_at": order.delivery_replied_at.isoformat() if order.delivery_replied_at else None,
                 "items": [{
                     "id": str(item.id), "material_id": str(item.material_id) if item.material_id else None,
                     "material_name": item.material_name, "unit": item.unit, "specification": item.specification,
@@ -513,6 +519,7 @@ class MaterialService:
                 "can_record_response": handle and order.status == "sent",
                 "can_record_delivery": handle and order.status in ("sent", "accepted", "partly_delivered"),
                 "can_attach": handle and order.status not in ("cancelled", "draft"),
+                "can_change_date": handle and order.status in DATE_CHANGE_STATUSES,
             })
         return result
 
@@ -751,6 +758,61 @@ class MaterialService:
         }, idempotency_key=idempotency_key)
         return order
 
+    def change_delivery_date(self, order_id: uuid.UUID, actor: User, new_date: date, reason: str | None) -> dict:
+        """Move a sent (or accepted) order to another day. The vendor gets
+        the change on WhatsApp and must accept it again, so the order goes
+        back to "sent"; its reminders start over for the new date."""
+        order = self._order(order_id, actor)
+        self._require_handler(order, actor)
+        if order.status not in DATE_CHANGE_STATUSES:
+            raise HTTPException(409, f"This order is {STATUS_LABELS[order.status].lower()}, so its date can't change.")
+        if new_date < ist_today():
+            raise HTTPException(422, "The delivery date can't be in the past.")
+        if new_date == order.delivery_date:
+            raise HTTPException(422, "That is already the delivery date.")
+        before, before_status = order.delivery_date, order.status
+        order.delivery_date = new_date
+        order.status = "sent"
+        order.responded_at = order.response_channel = order.response_note = None
+        order.delivery_reminded_at = order.delivery_checked_at = None
+        order.delivery_reply = order.delivery_replied_at = None
+        clean = _clean(reason)
+        self._audit(actor, "MATERIAL_ORDER_DATE_CHANGED", "material_order", order.id,
+                    f"Order {order.code} moved from {date_label(before)} to {date_label(new_date)}" + (f": {clean}" if clean else ""),
+                    project_id=order.project_id, before={"delivery_date": before.isoformat(), "status": before_status},
+                    after={"delivery_date": new_date.isoformat(), "status": "sent"})
+        self.db.flush()
+        self._emit(order, "material_order.changed", extra={
+            "change_label": "Delivery date", "before_label": date_label(before), "after_label": date_label(new_date),
+        }, idempotency_key=f"material_order.changed:{order.id}:{new_date.isoformat()}:{_now().isoformat()}")
+        self.db.commit()
+        return self.get_order(order.id, actor)
+
+    def record_delivery_reply(self, order: MaterialOrder, reply: str, vendor_contact: V2VendorContact, *,
+                              channel: str, note: str | None = None, idempotency_key: str | None = None) -> MaterialOrder:
+        """The vendor's tap on "delivery due tomorrow". "Will deliver" on an
+        order never accepted also accepts it. "Can't deliver" tells the PM
+        and Supervisor. The caller commits."""
+        if reply not in DELIVERY_REPLY_LABELS:
+            raise HTTPException(422, "Answer must be confirmed or delayed.")
+        if order.status not in DATE_CHANGE_STATUSES:
+            raise HTTPException(409, f"This order is already {STATUS_LABELS[order.status].lower()}.")
+        if reply == "confirmed" and order.status == "sent":
+            self.record_response(order, "accepted", None, channel=channel, note=note, vendor_contact=vendor_contact,
+                                 idempotency_key=f"{idempotency_key}:accepted" if idempotency_key else None)
+        order.delivery_reply = reply
+        order.delivery_replied_at = _now()
+        self._audit(None, f"MATERIAL_ORDER_DELIVERY_{reply.upper()}", "material_order", order.id,
+                    f"Order {order.code}: {DELIVERY_REPLY_LABELS[reply].lower()} ({vendor_contact.name} on WhatsApp)",
+                    project_id=order.project_id, after={"delivery_reply": reply, "note": _clean(note)}, source=channel)
+        if reply == "delayed":
+            vendor = self.db.get(V2Vendor, order.vendor_id)
+            self._emit(order, "material_order.vendor_responded", extra={
+                "response": "delayed", "response_label": DELIVERY_REPLY_LABELS[reply],
+                "vendor_label": f"{vendor.name if vendor else 'Vendor'} ({vendor_contact.name})", "note": _clean(note) or "-",
+            }, idempotency_key=idempotency_key or f"material_order.delivery_delayed:{order.id}:{order.delivery_date.isoformat()}")
+        return order
+
     def respond_in_app(self, order_id: uuid.UUID, actor: User, response: str, note: str | None) -> dict:
         order = self._order(order_id, actor)
         self._require_handler(order, actor)
@@ -829,7 +891,8 @@ class MaterialService:
             return
         items = self._items([order.id]).get(order.id, [])
         payload = {
-            "order_id": str(order.id), "project_id": str(order.project_id), "vendor_id": str(order.vendor_id),
+            "order_id": str(order.id), "project_id": str(order.project_id),
+            "vendor_id": str(order.vendor_id) if order.vendor_id else None,
             "order_ref": order.code, "order_label": order.code,
             "delivery_date_label": date_label(order.delivery_date),
             "item_count": str(len(items)), "items_label": items_text(items),
@@ -944,3 +1007,35 @@ def create_task_drafts(db: Session, project: V2Project, tasks_by_project_task: d
             drafts.append(order)
     db.flush()
     return drafts
+
+
+def follow_task_dates(db: Session, tasks: list[Task]) -> None:
+    """A task's planned start moved. Its drafts move with it (to the new
+    start, or today if that has passed) without telling anyone; a sent
+    order keeps its date, and the PM and Supervisor are asked whether to
+    move it (material_order.task_moved). Flushes; the caller commits."""
+    starts = {task.id: task for task in tasks if task.planned_start_date is not None}
+    if not starts:
+        return
+    orders = db.scalars(select(MaterialOrder).where(
+        MaterialOrder.task_id.in_(list(starts)), MaterialOrder.status.in_(("draft",) + DATE_CHANGE_STATUSES),
+    )).all()
+    service = MaterialService(db)
+    today = ist_today()
+    for order in orders:
+        task = starts[order.task_id]
+        if order.status == "draft":
+            new_date = max(task.planned_start_date, today)
+            if new_date != order.delivery_date:
+                order.delivery_date = new_date
+                order.draft_reminded_at = None
+            continue
+        if order.delivery_date == task.planned_start_date:
+            continue
+        vendor = db.get(V2Vendor, order.vendor_id)
+        service._emit(order, "material_order.task_moved", extra={
+            "vendor_label": vendor.name if vendor else "-",
+            "task_label": f"{task.original_code} {task.title}",
+            "task_start_label": date_label(task.planned_start_date),
+        }, idempotency_key=f"material_order.task_moved:{order.id}:{task.planned_start_date.isoformat()}")
+    db.flush()
