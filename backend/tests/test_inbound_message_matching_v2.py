@@ -914,6 +914,22 @@ class InboundMessageMatchingApiTests(unittest.TestCase):
         self.assertIsNone(rows[0].matched_identity_id)
         self.assertIn("more than one identity", rows[0].rejection_reason)
 
+    def test_vendor_only_command_from_a_number_that_is_also_staff_goes_to_the_vendor(self):
+        # AMBIGUOUS_PHONE is one supervisor and one Other Co contact. An
+        # Accept button (ACCEPT for a job, ORDERACCEPT for a material order)
+        # can only be the vendor's, so it is matched to the vendor contact.
+        response = self.post_inbound({
+            "provider_message_id": "wamid.shared-vendor",
+            "sender_phone": AMBIGUOUS_PHONE,
+            "message_text": "ACCEPT ZZZZ9999",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = self.inbound_rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].matched_identity_type, "vendor_contact")
+        # No such job: answered as the vendor ("code not found"), not unmatched.
+        self.assertEqual(rows[0].processing_status, "rejected")
+
     def test_vendor_contact_referencing_other_vendors_assignment_is_rejected(self):
         project = self.activate_project()
         task = self.task_by_code(project["id"], "T001")

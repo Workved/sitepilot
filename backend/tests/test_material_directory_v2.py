@@ -394,6 +394,20 @@ class MaterialDirectoryTests(unittest.TestCase):
             self.assertEqual(again.processing_status, "rejected")
         self.assertEqual(len(self.events("vendor_reply.order_already_answered")), 1)
 
+    def test_accept_works_when_the_vendors_number_is_also_a_staff_number(self):
+        # A tester (or a site employee who also supplies material) whose phone
+        # is both a staff user and the vendor's contact.
+        order = self.one_order()
+        with self.Session.begin() as session:
+            session.get(User, OUTSIDER_ID).phone = CEMENT_PHONE
+        with self.Session() as session:
+            result = InboundMessageService(session).process("wamid-shared", CEMENT_PHONE, f"ORDERACCEPT {order['code']}")
+            self.assertEqual((result.processing_status, result.matched_identity_type), ("processed", "vendor_contact"))
+            self.assertEqual(session.get(MaterialOrder, uuid.UUID(order["id"])).status, "accepted")
+            # Anything that isn't a vendor command stays ambiguous, as before.
+            other = InboundMessageService(session).process("wamid-shared-2", CEMENT_PHONE, "hello")
+            self.assertEqual(other.processing_status, "unmatched")
+
     def test_vendor_cannot_answer_another_vendors_order(self):
         order = self.one_order()
         with self.Session() as session:
