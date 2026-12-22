@@ -20,6 +20,8 @@ class TemplateTaskMaterialIn(BaseModel):
     """A material the task needs. `vendor_id` is the preferred vendor; left
     out, the material's usual vendor is used when the draft order is made."""
     material_id: uuid.UUID
+    # The size or type, for a material that comes in several.
+    variant: str | None = Field(default=None, max_length=60)
     quantity: Decimal = Field(gt=0, le=1_000_000, max_digits=12, decimal_places=2)
     vendor_id: uuid.UUID | None = None
 

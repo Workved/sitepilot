@@ -16,7 +16,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, Text, UniqueConstraint, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -35,18 +35,52 @@ ORDER_STATUSES = ("draft", "sent", "accepted", "declined", "partly_delivered", "
 OPEN_ORDER_STATUSES = ("sent", "accepted", "partly_delivered")
 
 
+# Categories nest at most this deep: Electrical > Containment & routing >
+# Conduits & Sleeves.
+MAX_CATEGORY_DEPTH = 3
+# Sizes or types one material comes in ("20 mm", "25 mm"; "1-Way", "2-Way").
+MAX_MATERIAL_VARIANTS = 40
+
+
+class MaterialCategory(Base):
+    """A shelf in the Material Directory. Top-level ones (no parent) are the
+    trades - Electrical, Plumbing, Civil; each can hold sub-categories, up to
+    MAX_CATEGORY_DEPTH levels. Siblings are shown in `position` order."""
+
+    __tablename__ = "material_categories"
+    __table_args__ = (
+        CheckConstraint("trim(name) <> ''", name="ck_v2_material_categories_name"),
+        Index("ix_v2_material_categories_parent", "parent_id"),
+        {"schema": V2_SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{V2_SCHEMA}.material_categories.id", ondelete="RESTRICT"))
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class Material(Base):
     __tablename__ = "materials"
     __table_args__ = (
         CheckConstraint("trim(name) <> ''", name="ck_v2_materials_name"),
         CheckConstraint("lead_time_days >= 0", name="ck_v2_materials_lead_time"),
         Index("ix_v2_materials_category", "category"),
+        Index("ix_v2_materials_category_id", "category_id"),
         {"schema": V2_SCHEMA},
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    # Old free-text category, copied into material_categories by
+    # 202612230001; no longer written. Drop once that has run everywhere.
     category: Mapped[str | None] = mapped_column(Text)
+    category_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{V2_SCHEMA}.material_categories.id", ondelete="SET NULL"))
+    # The sizes or types it comes in, in display order. Empty: just one kind.
+    # An order line for a material with variants names one of them.
+    variants: Mapped[list] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
     unit: Mapped[str] = mapped_column(Text, nullable=False)
     # Brand, grade or size, e.g. "OPC 53, UltraTech" or "600 x 600 mm".
     specification: Mapped[str | None] = mapped_column(Text)
@@ -143,6 +177,8 @@ class MaterialOrderItem(Base):
     material_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey(f"{V2_SCHEMA}.materials.id", ondelete="SET NULL"))
     material_name: Mapped[str] = mapped_column(Text, nullable=False)
     unit: Mapped[str] = mapped_column(Text, nullable=False)
+    # The size or type ordered ("25 mm"), when the material has variants.
+    variant: Mapped[str | None] = mapped_column(Text)
     specification: Mapped[str | None] = mapped_column(Text)
     quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     received_quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))

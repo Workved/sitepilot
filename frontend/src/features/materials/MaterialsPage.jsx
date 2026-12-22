@@ -43,14 +43,22 @@ export function MaterialsPage() {
   }
 
   // A saved material replaces its old copy (or is added), so the order
-  // screen sees it straight away; categories come back on the next load.
+  // screen sees it straight away.
   function materialSaved(saved) {
     setState(current => {
       const exists = current.directory.materials.some(item => item.id === saved.id);
       const materials = exists ? current.directory.materials.map(item => item.id === saved.id ? saved : item) : [...current.directory.materials, saved];
-      const categories = [...new Set([...current.directory.categories, saved.category].filter(Boolean))].sort((a, b) => a.localeCompare(b));
-      return { ...current, directory: { ...current.directory, materials: materials.sort((a, b) => a.name.localeCompare(b.name)), categories } };
+      return { ...current, directory: { ...current.directory, materials: materials.sort((a, b) => a.name.localeCompare(b.name)) } };
     });
+  }
+
+  // Categories come back whole after every change. A removed category's
+  // materials moved up a level on the server, so reload them too.
+  function categoriesChanged(categories) {
+    const known = new Set(categories.map(category => category.id));
+    const removed = (state.directory?.categories || []).some(category => !known.has(category.id));
+    setState(current => ({ ...current, directory: { ...current.directory, categories } }));
+    if (removed) load();
   }
 
   const tabs = <nav role="tablist" aria-label={t("title")} className={cn("grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1", desktop && "w-fit rounded-xl")}>
@@ -68,7 +76,7 @@ export function MaterialsPage() {
     : state.error || !state.directory ? <p role="alert" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">{state.error || t("load_error")}</p>
     : view === "order" ? <OrderMaterial directory={state.directory} t={t} language={language} desktop={desktop} onPlaced={() => setOrdersKey(key => key + 1)} onSeeOrders={() => go("orders")} onGoToDirectory={() => go("directory")}/>
     : view === "orders" ? <OrdersList t={t} language={language} desktop={desktop} projects={state.directory.order_projects} vendors={state.directory.vendors} today={state.directory.today} refreshKey={ordersKey}/>
-    : <MaterialDirectory directory={state.directory} t={t} desktop={desktop} onChanged={materialSaved}/>;
+    : <MaterialDirectory directory={state.directory} t={t} desktop={desktop} onChanged={materialSaved} onCategoriesChanged={categoriesChanged}/>;
 
   // Desktop: the app bar already says "Materials", so just the tabs, in English.
   if (desktop) {

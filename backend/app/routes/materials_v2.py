@@ -12,6 +12,8 @@ from app.auth import current_user
 from app.database import get_db
 from app.models import User
 from app.schemas.materials import (
+    CategoryCreateIn,
+    CategoryUpdateIn,
     DeliveryDateIn, DraftUpdateIn,
     MaterialCreateIn,
     MaterialUpdateIn,
@@ -42,6 +44,22 @@ def add_material(payload: MaterialCreateIn, actor: User = Depends(current_user),
 def update_material(material_id: uuid.UUID, payload: MaterialUpdateIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
     # Only the fields actually sent change.
     return MaterialService(db).update_material(material_id, actor, payload.model_dump(exclude_unset=True))
+
+
+@router.post("/material-categories", status_code=201)
+def add_category(payload: CategoryCreateIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Returns every category, and the new one's id."""
+    return MaterialService(db).create_category(actor, payload.model_dump())
+
+
+@router.patch("/material-categories/{category_id}")
+def update_category(category_id: uuid.UUID, payload: CategoryUpdateIn, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    return MaterialService(db).update_category(category_id, actor, payload.model_dump(exclude_unset=True))
+
+
+@router.delete("/material-categories/{category_id}")
+def delete_category(category_id: uuid.UUID, actor: User = Depends(current_user), db: Session = Depends(get_db)):
+    return MaterialService(db).delete_category(category_id, actor)
 
 
 @router.post("/materials/{material_id}/images", status_code=201)

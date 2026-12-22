@@ -4,8 +4,9 @@ Who may do what (one place, so every endpoint agrees):
 
 * See the directory and add a material: every signed-in role that has the
   Materials tab (Admin, PM, Supervisor, Internal Employee).
-* Edit a material, change its usual vendors, hide or show it: Admin, Super
-  Admin and Project Managers.
+* Edit a material, change its usual vendors, hide or show it, and add,
+  rename, move or remove categories: Admin, Super Admin and Project
+  Managers. Anyone who adds a material picks one of the existing categories.
 * Place an order for a project: Admin / Super Admin, or a PM or Supervisor
   on that project. Completed and archived projects take no orders.
 * See orders: Admin / Super Admin see all; anyone else sees the orders of
@@ -53,8 +54,11 @@ from app.config import settings
 from app.execution_models import FileObject, Task
 from app.material_models import (
     MATERIAL_UNITS,
+    MAX_CATEGORY_DEPTH,
+    MAX_MATERIAL_VARIANTS,
     OPEN_ORDER_STATUSES,
     Material,
+    MaterialCategory,
     MaterialOrder,
     MaterialImage,
     MaterialOrderFile,
@@ -119,6 +123,42 @@ def _quantity(value) -> Decimal:
     return number.quantize(Decimal("0.01"))
 
 
+def clean_variants(values) -> list[str]:
+    """A material's sizes / types: trimmed, in the order given, each once
+    (case ignored)."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for value in values or []:
+        text = _clean(str(value) if value is not None else None)
+        if not text:
+            continue
+        if len(text) > 60:
+            raise HTTPException(422, f"\"{text[:30]}…\" is too long for a size. Keep each size under 60 characters.")
+        if text.lower() not in seen:
+            seen.add(text.lower())
+            cleaned.append(text)
+    if len(cleaned) > MAX_MATERIAL_VARIANTS:
+        raise HTTPException(422, f"A material can have at most {MAX_MATERIAL_VARIANTS} sizes.")
+    return cleaned
+
+
+def pick_variant(material: Material, value: str | None) -> str | None:
+    """The size an order line asks for, spelt as the directory has it. A
+    material with sizes needs one; a material without takes none."""
+    wanted = _clean(value)
+    sizes = list(material.variants or [])
+    if not sizes:
+        if wanted:
+            raise HTTPException(422, f"{material.name} has no sizes to pick from.")
+        return None
+    if not wanted:
+        raise HTTPException(422, f"Pick a size for {material.name}.")
+    for size in sizes:
+        if size.lower() == wanted.lower():
+            return size
+    raise HTTPException(422, f"{material.name} doesn't come in {wanted}. Pick one of its sizes.")
+
+
 def format_quantity(value: Decimal | None) -> str | None:
     if value is None:
         return None
@@ -130,10 +170,15 @@ def date_label(value: date) -> str:
     return f"{value.day:02d} {value:%b %Y}"
 
 
+def item_name(item: MaterialOrderItem) -> str:
+    """"Conduit 25 mm (Polycab)": the name, the size ordered, the specification."""
+    name = f"{item.material_name} {item.variant}" if item.variant else item.material_name
+    return f"{name} ({item.specification})" if item.specification else name
+
+
 def item_line(item: MaterialOrderItem) -> str:
     """"Cement (OPC 53) - 50 bag": one item, one "•" line in WhatsApp."""
-    name = f"{item.material_name} ({item.specification})" if item.specification else item.material_name
-    return f"{name} - {format_quantity(item.quantity)} {item.unit}"
+    return f"{item_name(item)} - {format_quantity(item.quantity)} {item.unit}"
 
 
 def items_text(items: list[MaterialOrderItem]) -> str:
@@ -141,8 +186,7 @@ def items_text(items: list[MaterialOrderItem]) -> str:
     field): "Cement (OPC 53) - 50 bag; Sand - 2 brass", cut with "+N more"."""
     parts = []
     for item in items:
-        name = f"{item.material_name} ({item.specification})" if item.specification else item.material_name
-        parts.append(f"{name} - {format_quantity(item.quantity)} {item.unit}")
+        parts.append(item_line(item))
     text = ""
     for index, part in enumerate(parts):
         candidate = f"{text}; {part}" if text else part
@@ -268,7 +312,9 @@ class MaterialService:
 
     def _serialize_material(self, material: Material, vendor_ids: list[str], image_ids: list[str] | None = None, actor: User | None = None) -> dict:
         return {
-            "id": str(material.id), "name": material.name, "category": material.category, "unit": material.unit,
+            "id": str(material.id), "name": material.name, "unit": material.unit,
+            "category_id": str(material.category_id) if material.category_id else None,
+            "variants": list(material.variants or []),
             "specification": material.specification, "lead_time_days": material.lead_time_days,
             "active": material.active, "vendor_ids": vendor_ids,
             "image_ids": image_ids or [],
@@ -294,13 +340,12 @@ class MaterialService:
         materials = self.db.scalars(query).all()
         vendor_ids = self._vendor_ids_by_material([m.id for m in materials])
         image_ids = self._image_ids_by_material([m.id for m in materials])
-        categories = sorted({m.category for m in materials if m.category}, key=str.lower)
 
         project_query = select(V2Project).where(V2Project.status.not_in(CLOSED_PROJECT_STATUSES)).order_by(V2Project.name)
         projects = [p for p in self.db.scalars(project_query) if self.can_order_for(p, actor)]
         return {
             "materials": [self._serialize_material(m, vendor_ids.get(m.id, []), image_ids.get(m.id, []), actor) for m in materials],
-            "categories": categories,
+            "categories": self._categories_out(),
             "units": list(MATERIAL_UNITS),
             "vendors": self._suppliers(),
             "order_projects": [
@@ -355,8 +400,8 @@ class MaterialService:
         if not 0 <= lead <= 365:
             raise HTTPException(422, "Lead time must be between 0 and 365 days.")
         material = Material(
-            name=name, unit=unit, specification=specification, category=_clean(data.get("category")),
-            lead_time_days=lead, created_by=actor.id,
+            name=name, unit=unit, specification=specification, category_id=self._category_id(data.get("category_id")),
+            variants=clean_variants(data.get("variants")), lead_time_days=lead, created_by=actor.id,
         )
         self.db.add(material)
         self.db.flush()
@@ -385,8 +430,10 @@ class MaterialService:
             material.unit = self._check_unit(data["unit"])
         if "specification" in data:
             material.specification = _clean(data["specification"])
-        if "category" in data:
-            material.category = _clean(data["category"])
+        if "category_id" in data:
+            material.category_id = self._category_id(data["category_id"])
+        if "variants" in data and data["variants"] is not None:
+            material.variants = clean_variants(data["variants"])
         if "lead_time_days" in data and data["lead_time_days"] is not None:
             lead = int(data["lead_time_days"])
             if not 0 <= lead <= 365:
@@ -405,6 +452,142 @@ class MaterialService:
             self.db.rollback()
             raise HTTPException(409, "A material with this name, specification and unit is already in the directory.")
         return self._material_out(material, actor)
+
+    # ---- categories ------------------------------------------------------------
+
+    def _categories_out(self) -> list[dict]:
+        """Every category, parents before children, siblings in position order."""
+        rows = self.db.scalars(select(MaterialCategory)).all()
+        children: dict[uuid.UUID | None, list[MaterialCategory]] = defaultdict(list)
+        for row in rows:
+            children[row.parent_id].append(row)
+        out: list[dict] = []
+
+        def walk(parent_id, depth):
+            for row in sorted(children.get(parent_id, []), key=lambda c: (c.position, c.name.lower())):
+                out.append({"id": str(row.id), "name": row.name, "parent_id": str(row.parent_id) if row.parent_id else None,
+                            "position": row.position, "depth": depth})
+                walk(row.id, depth + 1)
+
+        walk(None, 1)
+        return out
+
+    def _category_id(self, value) -> uuid.UUID | None:
+        if value in (None, ""):
+            return None
+        category = self.db.get(MaterialCategory, uuid.UUID(str(value)))
+        if category is None:
+            raise HTTPException(422, "That category is no longer in the directory. Pick another.")
+        return category.id
+
+    def _require_category_manager(self, actor: User) -> None:
+        if not self.can_manage_directory(actor):
+            raise HTTPException(403, "Only an Admin or Project Manager can change categories.")
+
+    def _depth(self, category_id: uuid.UUID | None) -> int:
+        """Levels from the top down to this category (a top-level one is 1)."""
+        depth = 0
+        while category_id is not None:
+            depth += 1
+            category_id = self.db.get(MaterialCategory, category_id).parent_id
+            if depth > MAX_CATEGORY_DEPTH + 1:
+                break
+        return depth
+
+    def _height(self, category_id: uuid.UUID) -> int:
+        """Levels from this category down to its deepest sub-category (1 if none)."""
+        kids = self.db.scalars(select(MaterialCategory.id).where(MaterialCategory.parent_id == category_id)).all()
+        return 1 + max((self._height(kid) for kid in kids), default=0)
+
+    def _check_category_name(self, name: str, parent_id: uuid.UUID | None, exclude_id: uuid.UUID | None = None) -> None:
+        query = select(MaterialCategory).where(
+            func.lower(MaterialCategory.name) == name.lower(),
+            MaterialCategory.parent_id.is_(None) if parent_id is None else MaterialCategory.parent_id == parent_id,
+        )
+        if exclude_id is not None:
+            query = query.where(MaterialCategory.id != exclude_id)
+        if self.db.scalar(query.limit(1)) is not None:
+            raise HTTPException(409, f"There is already a category called {name} here.")
+
+    def create_category(self, actor: User, data: dict) -> dict:
+        self._require_category_manager(actor)
+        name = _clean(data.get("name"))
+        if not name:
+            raise HTTPException(422, "Give the category a name.")
+        parent_id = self._category_id(data.get("parent_id"))
+        if self._depth(parent_id) >= MAX_CATEGORY_DEPTH:
+            raise HTTPException(422, f"Categories go at most {MAX_CATEGORY_DEPTH} levels deep.")
+        self._check_category_name(name, parent_id)
+        siblings = MaterialCategory.parent_id.is_(None) if parent_id is None else MaterialCategory.parent_id == parent_id
+        position = (self.db.scalar(select(func.max(MaterialCategory.position)).where(siblings)) or 0) + 1
+        category = MaterialCategory(name=name, parent_id=parent_id, position=position, created_by=actor.id)
+        self.db.add(category)
+        self.db.flush()
+        self._audit(actor, "MATERIAL_CATEGORY_ADDED", "material_category", category.id, f"Material category added: {name}")
+        self._commit_category(name)
+        return {"categories": self._categories_out(), "id": str(category.id)}
+
+    def update_category(self, category_id: uuid.UUID, actor: User, data: dict) -> dict:
+        """Rename it, move it under another category (or to the top), or move
+        it up or down among its siblings (`move`: "up" / "down")."""
+        self._require_category_manager(actor)
+        category = self.db.get(MaterialCategory, category_id)
+        if category is None:
+            raise HTTPException(404, "Category not found.")
+        if "name" in data and data["name"] is not None:
+            name = _clean(data["name"])
+            if not name:
+                raise HTTPException(422, "Give the category a name.")
+            category.name = name
+        if "parent_id" in data:
+            parent_id = self._category_id(data["parent_id"])
+            walk = parent_id
+            while walk is not None:
+                if walk == category.id:
+                    raise HTTPException(422, "A category can't go inside itself.")
+                walk = self.db.get(MaterialCategory, walk).parent_id
+            if self._depth(parent_id) + self._height(category.id) > MAX_CATEGORY_DEPTH:
+                raise HTTPException(422, f"That would make categories more than {MAX_CATEGORY_DEPTH} levels deep.")
+            if parent_id != category.parent_id:
+                category.parent_id = parent_id
+                siblings = MaterialCategory.parent_id.is_(None) if parent_id is None else MaterialCategory.parent_id == parent_id
+                category.position = (self.db.scalar(select(func.max(MaterialCategory.position)).where(siblings, MaterialCategory.id != category.id)) or 0) + 1
+        self._check_category_name(category.name, category.parent_id, exclude_id=category.id)
+        if data.get("move") in ("up", "down"):
+            siblings = MaterialCategory.parent_id.is_(None) if category.parent_id is None else MaterialCategory.parent_id == category.parent_id
+            row = sorted(self.db.scalars(select(MaterialCategory).where(siblings)).all(), key=lambda c: (c.position, c.name.lower()))
+            index = row.index(category)
+            other = index - 1 if data["move"] == "up" else index + 1
+            if 0 <= other < len(row):
+                row[index], row[other] = row[other], row[index]
+            for position, item in enumerate(row, start=1):
+                item.position = position
+        self._audit(actor, "MATERIAL_CATEGORY_CHANGED", "material_category", category.id, f"Material category changed: {category.name}")
+        self._commit_category(category.name)
+        return {"categories": self._categories_out(), "id": str(category.id)}
+
+    def delete_category(self, category_id: uuid.UUID, actor: User) -> dict:
+        """Remove an empty category. Its materials move up to its parent
+        category (or become uncategorised); one with sub-categories stays."""
+        self._require_category_manager(actor)
+        category = self.db.get(MaterialCategory, category_id)
+        if category is None:
+            raise HTTPException(404, "Category not found.")
+        if self.db.scalar(select(MaterialCategory.id).where(MaterialCategory.parent_id == category.id).limit(1)) is not None:
+            raise HTTPException(409, f"{category.name} still has sub-categories. Move or remove them first.")
+        for material in self.db.scalars(select(Material).where(Material.category_id == category.id)):
+            material.category_id = category.parent_id
+        self._audit(actor, "MATERIAL_CATEGORY_REMOVED", "material_category", category.id, f"Material category removed: {category.name}")
+        self.db.delete(category)
+        self.db.commit()
+        return {"categories": self._categories_out()}
+
+    def _commit_category(self, name: str) -> None:
+        try:
+            self.db.commit()
+        except IntegrityError:
+            self.db.rollback()
+            raise HTTPException(409, f"There is already a category called {name} here.")
 
     # ---- material photos -----------------------------------------------------------
 
@@ -519,7 +702,7 @@ class MaterialService:
                 "delivery_replied_at": order.delivery_replied_at.isoformat() if order.delivery_replied_at else None,
                 "items": [{
                     "id": str(item.id), "material_id": str(item.material_id) if item.material_id else None,
-                    "material_name": item.material_name, "unit": item.unit, "specification": item.specification,
+                    "material_name": item.material_name, "unit": item.unit, "variant": item.variant, "specification": item.specification,
                     "quantity": format_quantity(item.quantity), "received_quantity": format_quantity(item.received_quantity),
                     "note": item.note,
                 } for item in items.get(order.id, [])],
@@ -583,8 +766,8 @@ class MaterialService:
         if not lines:
             raise HTTPException(422, "Add at least one material to the cart.")
 
-        by_vendor: dict[uuid.UUID, list[tuple[Material, Decimal, str | None]]] = defaultdict(list)
-        seen: set[tuple[uuid.UUID, uuid.UUID]] = set()
+        by_vendor: dict[uuid.UUID, list[tuple[Material, str | None, Decimal, str | None]]] = defaultdict(list)
+        seen: set[tuple] = set()
         for line in lines:
             material = self.db.get(Material, line.get("material_id"))
             if material is None:
@@ -594,11 +777,13 @@ class MaterialService:
             vendor_id = line.get("vendor_id")
             if vendor_id is None:
                 raise HTTPException(422, f"Pick a vendor for {material.name}.")
-            key = (vendor_id, material.id)
+            variant = pick_variant(material, line.get("variant"))
+            key = (vendor_id, material.id, (variant or "").lower())
             if key in seen:
-                raise HTTPException(422, f"{material.name} is in the cart twice for the same vendor. Combine the quantities.")
+                label = f"{material.name} {variant}" if variant else material.name
+                raise HTTPException(422, f"{label} is in the cart twice for the same vendor. Combine the quantities.")
             seen.add(key)
-            by_vendor[vendor_id].append((material, _quantity(line.get("quantity")), _clean(line.get("note"))))
+            by_vendor[vendor_id].append((material, variant, _quantity(line.get("quantity")), _clean(line.get("note"))))
 
         vendors = {}
         for vendor_id, vendor_lines in by_vendor.items():
@@ -628,9 +813,9 @@ class MaterialService:
             order_no += 1
             self.db.add(order)
             self.db.flush()
-            for position, (material, quantity, note) in enumerate(by_vendor[vendor_id]):
+            for position, (material, variant, quantity, note) in enumerate(by_vendor[vendor_id]):
                 self.db.add(MaterialOrderItem(
-                    order_id=order.id, material_id=material.id, material_name=material.name, unit=material.unit,
+                    order_id=order.id, material_id=material.id, material_name=material.name, unit=material.unit, variant=variant,
                     specification=material.specification, quantity=quantity, note=note, position=position,
                 ))
             self.db.flush()
@@ -925,7 +1110,8 @@ class MaterialService:
         pdf = order_items_pdf(
             order_code=order.code, project_name=project.name if project else "", site_address=project.site_address if project else "",
             delivery_label=date_label(order.delivery_date), vendor_name=vendor.name if vendor else "",
-            items=[(item.material_name, item.specification or "", format_quantity(item.quantity), item.unit) for item in items],
+            items=[(f"{item.material_name} {item.variant}" if item.variant else item.material_name, item.specification or "",
+                    format_quantity(item.quantity), item.unit) for item in items],
         )
         key = f"material-orders/{order.id}/items-{uuid.uuid4().hex[:8]}.pdf"
         evidence_storage.write(key, pdf, "application/pdf")
@@ -968,8 +1154,11 @@ def clean_task_materials(db: Session, lines: list, keep: list | None = None) -> 
 
     Each material must be in the directory and not hidden - unless the task
     already had it (`keep`), so hiding a material never blocks other edits to
-    a task. A preferred vendor must sell material. No material twice."""
+    a task. A material with sizes needs one of them (a size the task already
+    had may stay after the directory drops it). A preferred vendor must sell
+    material. No material and size twice."""
     kept = {str(line.get("material_id")) for line in (keep or [])}
+    kept_sizes = {(str(line.get("material_id")), (line.get("variant") or "").lower()) for line in (keep or [])}
     cleaned: list[dict] = []
     seen: set[str] = set()
     for line in lines:
@@ -979,9 +1168,16 @@ def clean_task_materials(db: Session, lines: list, keep: list | None = None) -> 
             raise HTTPException(422, "A material on this task is no longer in the directory.")
         if not material.active and str(material.id) not in kept:
             raise HTTPException(422, f"{material.name} is hidden from the directory.")
-        if str(material.id) in seen:
-            raise HTTPException(422, f"{material.name} is on this task twice. Combine the quantities.")
-        seen.add(str(material.id))
+        wanted = _clean(data.get("variant"))
+        if wanted and (str(material.id), wanted.lower()) in kept_sizes and wanted.lower() not in {v.lower() for v in material.variants or []}:
+            variant = wanted
+        else:
+            variant = pick_variant(material, wanted)
+        key = f"{material.id}:{(variant or '').lower()}"
+        if key in seen:
+            label = f"{material.name} {variant}" if variant else material.name
+            raise HTTPException(422, f"{label} is on this task twice. Combine the quantities.")
+        seen.add(key)
         vendor_id = data.get("vendor_id")
         if vendor_id:
             vendor = db.get(V2Vendor, uuid.UUID(str(vendor_id)))
@@ -991,6 +1187,7 @@ def clean_task_materials(db: Session, lines: list, keep: list | None = None) -> 
             "material_id": str(material.id),
             "quantity": format_quantity(_quantity(data.get("quantity"))),
             "vendor_id": str(vendor_id) if vendor_id else None,
+            **({"variant": variant} if variant else {}),
         })
     return cleaned
 
@@ -1022,7 +1219,7 @@ def create_task_drafts(db: Session, project: V2Project, tasks_by_project_task: d
         live = tasks_by_project_task.get(project_task.id)
         if not lines or live is None or live.planned_start_date is None:
             continue
-        by_vendor: dict[uuid.UUID | None, list[tuple[Material, Decimal]]] = defaultdict(list)
+        by_vendor: dict[uuid.UUID | None, list[tuple[Material, str | None, Decimal]]] = defaultdict(list)
         for line in lines:
             material = db.get(Material, uuid.UUID(line["material_id"]))
             if material is None:
@@ -1033,7 +1230,7 @@ def create_task_drafts(db: Session, project: V2Project, tasks_by_project_task: d
                     ids = service._vendor_ids_by_material([material.id]).get(material.id, [])
                     usual[material.id] = uuid.UUID(ids[0]) if ids else None
                 vendor_id = usual[material.id]
-            by_vendor[vendor_id].append((material, Decimal(str(line["quantity"]))))
+            by_vendor[vendor_id].append((material, line.get("variant") or None, Decimal(str(line["quantity"]))))
         for vendor_id, vendor_lines in by_vendor.items():
             order = MaterialOrder(
                 order_no=order_no, project_id=project.id, vendor_id=vendor_id, task_id=live.id,
@@ -1043,9 +1240,9 @@ def create_task_drafts(db: Session, project: V2Project, tasks_by_project_task: d
             order_no += 1
             db.add(order)
             db.flush()
-            for position, (material, quantity) in enumerate(vendor_lines):
+            for position, (material, variant, quantity) in enumerate(vendor_lines):
                 db.add(MaterialOrderItem(
-                    order_id=order.id, material_id=material.id, material_name=material.name, unit=material.unit,
+                    order_id=order.id, material_id=material.id, material_name=material.name, unit=material.unit, variant=variant,
                     specification=material.specification, quantity=quantity, position=position,
                 ))
             service._audit(actor, "MATERIAL_ORDER_DRAFTED", "material_order", order.id,
