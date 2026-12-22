@@ -18,12 +18,13 @@ function photoUrl(materialId, imageId) {
   return urls.get(imageId);
 }
 
+// "" while loading (or with no photo), the object URL, or null if it failed.
 function usePhotoUrl(materialId, imageId) {
   const [url, setUrl] = useState("");
   useEffect(() => {
     let alive = true;
     setUrl("");
-    if (imageId) photoUrl(materialId, imageId).then(value => alive && setUrl(value)).catch(() => {});
+    if (imageId) photoUrl(materialId, imageId).then(value => alive && setUrl(value)).catch(() => alive && setUrl(null));
     return () => { alive = false; };
   }, [materialId, imageId]);
   return url;
@@ -41,8 +42,9 @@ export function MaterialThumb({ material, className, iconSize = 18, alt = "" }) 
   </span>;
 }
 
-function ViewerImage({ materialId, imageId, alt }) {
+function ViewerImage({ materialId, imageId, alt, failedText }) {
   const url = usePhotoUrl(materialId, imageId);
+  if (url === null) return <div role="alert" className="grid aspect-[4/3] w-full place-items-center rounded-xl bg-slate-100 text-sm text-slate-500">{failedText}</div>;
   return url ? <img src={url} alt={alt} className="max-h-[70vh] w-full rounded-xl object-contain"/> : <div className="aspect-[4/3] w-full animate-pulse rounded-xl bg-slate-100"/>;
 }
 
@@ -54,7 +56,7 @@ export function PhotoViewer({ material, t, onClose, start = 0 }) {
   return <Modal className="max-w-3xl" title={material.name} subtitle={[material.specification, material.unit].filter(Boolean).join(" · ")} onClose={onClose}>
     <div className="grid gap-3">
       <div className="relative">
-        <ViewerImage materialId={material.id} imageId={ids[index]} alt={t("photo_of", { name: material.name })}/>
+        <ViewerImage materialId={material.id} imageId={ids[index]} alt={t("photo_of", { name: material.name })} failedText={t("photo_failed")}/>
         {ids.length > 1 && <>
           <button type="button" onClick={() => step(-1)} aria-label="Previous photo" className="absolute left-2 top-1/2 grid size-10 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-slate-800 shadow"><ChevronLeft size={20}/></button>
           <button type="button" onClick={() => step(1)} aria-label="Next photo" className="absolute right-2 top-1/2 grid size-10 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-slate-800 shadow"><ChevronRight size={20}/></button>

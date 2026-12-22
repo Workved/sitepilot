@@ -75,6 +75,12 @@ export async function fetchBinary(path) {
     throw new ApiError(message, response.status);
   }
   const disposition = response.headers.get("Content-Disposition") || "";
-  const match = disposition.match(/filename="?([^"]+)"?/);
-  return { blob: await response.blob(), filename: match?.[1] || "evidence" };
+  // filename* carries the real (UTF-8) name; filename is its ASCII copy.
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const plain = disposition.match(/filename="?([^";]+)"?/);
+  let filename = plain?.[1] || "evidence";
+  if (encoded) {
+    try { filename = decodeURIComponent(encoded[1]); } catch { /* keep the ASCII copy */ }
+  }
+  return { blob: await response.blob(), filename };
 }

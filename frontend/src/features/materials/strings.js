@@ -151,6 +151,7 @@ const STRINGS = {
     photo_of: "Photo of {name}",
     see_photos: "See photos of {name}",
     photo_error: "A photo couldn't be saved.",
+    photo_failed: "This photo couldn't be loaded. Try again later.",
     // moving a sent order, and the vendor's answer to "delivery tomorrow"
     change_date: "Change delivery date",
     change_date_title: "Change the delivery date of {code}",
@@ -339,6 +340,7 @@ const STRINGS = {
     date_same: "डिलीवरी की तारीख पहले से यही है।",
     delivery_confirmed: "वेंडर ने समय पर डिलीवरी की पुष्टि की",
     delivery_delayed: "वेंडर ने कहा कि वे समय पर डिलीवरी नहीं कर पाएँगे",
+    photo_failed: "यह फ़ोटो नहीं खुल पाई। बाद में फिर कोशिश करें।",
   },
 };
 

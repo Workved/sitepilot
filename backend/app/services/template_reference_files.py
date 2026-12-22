@@ -23,6 +23,7 @@ import io
 import uuid
 import zipfile
 from pathlib import PurePosixPath
+from urllib.parse import quote
 
 from fastapi import HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -121,19 +122,29 @@ def read_reference_bytes(file_object: FileObject) -> bytes:
     return data
 
 
+def attachment_disposition(filename: str) -> str:
+    """A Content-Disposition header for any file name. Headers only carry
+    Latin-1, and names often hold more: Hindi, or the narrow no-break space
+    macOS puts before "PM" in screenshot names. So `filename` gets an ASCII
+    copy and `filename*` (RFC 6266) the real name, UTF-8 percent-encoded.
+    Quotes, backslashes and line breaks are dropped so the header can't be split."""
+    clean = "".join(ch for ch in (filename or "") if ch not in ('"', chr(92), chr(10), chr(13)))
+    ascii_name = "".join(ch if 32 <= ord(ch) < 127 else "_" for ch in clean).strip() or "file"
+    if ascii_name == clean:
+        return f'attachment; filename="{ascii_name}"'
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(clean, safe='')}"
+
+
 def reference_file_response(file_object: FileObject, content: bytes) -> StreamingResponse:
     """Always an attachment with sniffing off, like evidence downloads."""
-    # Drop quotes, backslashes and line breaks so the header cannot be split.
-    safe_filename = "".join(ch for ch in file_object.original_filename if ch not in ('"', chr(92), chr(10), chr(13)))
     return StreamingResponse(
         io.BytesIO(content),
         media_type=file_object.mime_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{safe_filename}"',
+            "Content-Disposition": attachment_disposition(file_object.original_filename),
             "X-Content-Type-Options": "nosniff",
         },
     )
-
 
 class TemplateReferenceFileService:
     def __init__(self, db: Session):

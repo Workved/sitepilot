@@ -333,6 +333,15 @@ class MaterialDirectoryTests(unittest.TestCase):
         listed = next(m for m in self.client.get("/api/v2/materials").json()["materials"] if m["id"] == cement)
         self.assertEqual(listed["image_ids"], [image_id])
 
+        # A macOS screenshot name (narrow no-break space before "PM") and a
+        # Hindi name both download; the header keeps the real name in filename*.
+        for name in ("Screenshot 2026-12-22 at 12.42.57\u202fPM.png", "सीमेंट.png"):
+            added = photo(name).json()["image_ids"][-1]
+            download = self.client.get(f"/api/v2/materials/{cement}/images/{added}")
+            self.assertEqual(download.status_code, 200)
+            self.assertEqual(download.content, png)
+            self.assertIn("filename*=UTF-8''", download.headers["content-disposition"])
+
         # Only photos; a PDF is refused.
         self.assertEqual(photo("spec.pdf", b"%PDF-1.4 x", "application/pdf").status_code, 422)
 
@@ -345,7 +354,7 @@ class MaterialDirectoryTests(unittest.TestCase):
 
         # A PM can change any material's photos, up to six.
         self.act_as(PM_ID)
-        for _ in range(5):
+        for _ in range(3):  # 3 already: cement.png and the two names above
             self.assertEqual(photo().status_code, 201)
         self.assertEqual(photo().status_code, 409)
         response = self.client.delete(f"/api/v2/materials/{cement}/images/{image_id}")
@@ -407,6 +416,14 @@ class MaterialDirectoryTests(unittest.TestCase):
         with patch.object(settings, "whatsapp_templates_v2", True):
             self.assertEqual(resolve_for("material_order.placed", "vendor").meta_template_name, "material_order_new")
             self.assertIsNone(resolve_for("material_order.placed", "staff"))
+
+    def test_download_header_survives_any_file_name(self):
+        from app.services.template_reference_files import attachment_disposition
+        self.assertEqual(attachment_disposition("challan.png"), 'attachment; filename="challan.png"')
+        header = attachment_disposition('Screenshot at 12.42.57\u202fPM "x".png')
+        header.encode("latin-1")  # what Starlette does with every header
+        self.assertEqual(header, "attachment; filename=\"Screenshot at 12.42.57_PM x.png\"; filename*=UTF-8''Screenshot%20at%2012.42.57%E2%80%AFPM%20x.png")
+        self.assertTrue(attachment_disposition("सीमेंट.png").startswith('attachment; filename="______.png"'))
 
     def test_long_item_lists_are_cut_for_whatsapp(self):
         items = [MaterialOrderItem(material_name=f"Material number {n}", unit="piece", quantity=n + 1) for n in range(60)]
