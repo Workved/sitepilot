@@ -143,6 +143,9 @@ class ContractorProfileIn(BaseModel):
     address: str | None = None
     gst_number: str | None = None
     notes: str | None = None
+    # None keeps the current value, so a caller that doesn't send it never
+    # turns it off by accident.
+    sells_material: bool | None = None
 
 class ProjectIn(BaseModel):
     name: str

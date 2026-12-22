@@ -5,6 +5,7 @@ import { cn } from "../../../utils/cn";
 import { CategorySelector } from "./CategorySelector";
 import { PersonAvatar } from "../../profile/PersonAvatar";
 import { BlacklistPill } from "./VendorBlacklist";
+import { MaterialPill, SellsMaterialField } from "./VendorMaterials";
 import { vendorTone } from "./VendorProfile";
 
 const cleanPhone = (value = "") => value.replace(/[^\d+]/g, "");
@@ -55,7 +56,7 @@ export function VendorRow({ vendor, primary, projectCount, rating, selected, nes
       <PersonAvatar person={vendor} kind="vendor" className="size-9 rounded-[10px] text-xs" tone={vendorTone(vendor, vendor.blacklisted)}/>
       <div className="min-w-0">
         <h3 className="truncate text-sm text-slate-950">{vendor.name}</h3>
-        <p className="truncate text-xs text-slate-500">{isMain ? "Main vendor" : `Sub-vendor${parentName ? ` of ${parentName}` : ""}`}</p>
+        <p className="flex min-w-0 items-center gap-1.5 text-xs text-slate-500"><span className="truncate">{isMain ? "Main vendor" : `Sub-vendor${parentName ? ` of ${parentName}` : ""}`}</span><MaterialPill vendor={vendor} className="px-1.5 py-0 text-[11px] leading-[18px]"/></p>
       </div>
     </div>
 
@@ -111,6 +112,8 @@ function VendorForm({ formId, vendor, categories, fixedMainVendor, includeContac
     </section>
 
     <CategorySelector categories={categories} selected={selectedCategories} onChange={value => { setSelectedCategories(value); setCategoryError(""); }} error={categoryError}/>
+
+    <SellsMaterialField defaultChecked={vendor?.sells_material}/>
 
     {includeContact && <section className="col-span-full grid grid-cols-2 gap-4 rounded-[20px] border border-line bg-slate-50 p-5 max-[720px]:grid-cols-1">
       <SectionHeading icon={UserRound} eyebrow="Primary contact" title="Who should the site team call?" text="This contact is created as the vendor's primary person."/>

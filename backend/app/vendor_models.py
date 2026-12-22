@@ -58,6 +58,9 @@ class V2Vendor(Base):
     # a person sets is 'blacklisted' (VendorBlacklistService), with a reason.
     status: Mapped[str] = mapped_column(Text, nullable=False, default="active")
     blacklist_reason: Mapped[str | None] = mapped_column(Text)
+    # Supplies construction material: only these vendors are offered when
+    # material is ordered. Independent of trades and of the blacklist.
+    sells_material: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     blacklisted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     blacklisted_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     engagement_type: Mapped[str] = mapped_column(Text, nullable=False, default="main")
