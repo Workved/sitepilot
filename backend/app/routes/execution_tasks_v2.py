@@ -40,6 +40,7 @@ from app.execution_models import (
 from app.models import EmployeeProfile, User, UserRole
 from app.project_models import V2AuditEvent
 from app.routes.projects_v2 import get_project
+from app.services.template_reference_files import attachment_disposition
 from app.services.task_editing import TaskEditingService
 from app.services.task_subtasks import TaskSubtaskService, subtask_counts
 from app.schemas.execution_tasks import (
@@ -680,12 +681,11 @@ def download_project_external_approval_evidence(
     db: Session = Depends(get_db),
 ):
     file_object, content = ProjectGateSubmissionService(db).get_evidence_file(project_id, approval_id, file_id, actor)
-    safe_filename = file_object.original_filename.replace('"', "").replace("\\", "").replace("\n", "").replace("\r", "")
     return StreamingResponse(
         io.BytesIO(content),
         media_type=file_object.mime_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{safe_filename}"',
+            "Content-Disposition": attachment_disposition(file_object.original_filename),
             "X-Content-Type-Options": "nosniff",
         },
     )
@@ -857,12 +857,11 @@ def download_task_evidence(
     db: Session = Depends(get_db),
 ):
     file_object, content = TaskProgressService(db).get_evidence_file(project_id, task_id, file_id, actor)
-    safe_filename = file_object.original_filename.replace('"', "").replace("\\", "").replace("\n", "").replace("\r", "")
     return StreamingResponse(
         io.BytesIO(content),
         media_type=file_object.mime_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{safe_filename}"',
+            "Content-Disposition": attachment_disposition(file_object.original_filename),
             "X-Content-Type-Options": "nosniff",
         },
     )
