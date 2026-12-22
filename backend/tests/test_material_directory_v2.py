@@ -254,6 +254,23 @@ class MaterialDirectoryTests(unittest.TestCase):
         listed = {m["id"]: m for m in self.client.get("/api/v2/materials").json()["materials"]}
         self.assertEqual(listed[material]["category_id"], electrical)
 
+    def test_admin_or_pm_moves_many_materials_into_a_category(self):
+        cement = self.material_id()
+        sand = self.material_id(name="Sand", unit="brass")
+        self.act_as(PM_ID)
+        civil = self.add_category("Civil")
+        self.act_as(SUPERVISOR_ID)
+        self.assertEqual(self.client.post("/api/v2/materials/move", json={"material_ids": [cement], "category_id": civil}).status_code, 403)
+        self.act_as(PM_ID)
+        response = self.client.post("/api/v2/materials/move", json={"material_ids": [cement, sand, cement], "category_id": civil})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["moved"], 2)
+        listed = {m["id"]: m["category_id"] for m in self.client.get("/api/v2/materials").json()["materials"]}
+        self.assertEqual((listed[cement], listed[sand]), (civil, civil))
+        self.client.post("/api/v2/materials/move", json={"material_ids": [sand], "category_id": None})
+        self.assertIsNone({m["id"]: m["category_id"] for m in self.client.get("/api/v2/materials").json()["materials"]}[sand])
+        self.assertEqual(self.client.post("/api/v2/materials/move", json={"material_ids": [str(uuid.uuid4())], "category_id": civil}).status_code, 404)
+
     def test_a_material_with_sizes_is_ordered_by_size(self):
         self.act_as(PM_ID)
         conduits = self.add_category("Conduits")

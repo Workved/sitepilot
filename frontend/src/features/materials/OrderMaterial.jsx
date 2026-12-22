@@ -5,7 +5,7 @@ import { cn } from "../../utils/cn";
 import { materialsApi } from "../../api/materialsApi";
 import { formatDate } from "./OrdersList";
 import { MaterialThumb, PhotoViewer } from "./MaterialPhotos";
-import { CategoryChips, Limited, Section } from "./Categories";
+import { CategoryPicker, Limited, Section } from "./Categories";
 import { cartProblem, categoryAndBelow, categoryCounts, categoryIndex, categoryLabel, groupByVendor, lineKey, lineName, matchesSearch, orderableVendor, sectionsFor, specWithoutSizes, suggestedVendorId, tooSoon, validQuantity, vendorChoices } from "./cart";
 
 const controlClass = "h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-[15px] text-slate-950 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10";
@@ -214,8 +214,8 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
   const inCategory = category ? categoryAndBelow(index, category) : null;
   const shown = materials.filter(material => (!inCategory || inCategory.has(material.category_id)) && matchesSearch(material, query, categoryLabel(index, material.category_id)));
   const sections = sectionsFor(index, shown, category);
-  // Headings only when there is something to split; a short list stays open.
-  const sectioned = sections.length > 1 || Boolean(sections[0]?.id);
+  // Headings only when there is more than one shelf (the breadcrumb names a single one); a short list stays open.
+  const sectioned = sections.length > 1;
   const openByDefault = Boolean(query.trim()) || sections.length <= 6;
   const isOpen = id => toggled[`${category}:${id}`] ?? openByDefault;
   const toggle = id => setToggled(current => ({ ...current, [`${category}:${id}`]: !isOpen(id) }));
@@ -290,7 +290,7 @@ export function OrderMaterial({ directory, t, language = "en", desktop = false, 
       <button type="button" onClick={() => setToggled(Object.fromEntries(sections.map(section => [`${category}:${section.id}`, false])))} className="h-9 rounded-lg px-2.5 text-[13px] text-slate-600 hover:bg-slate-100 hover:text-slate-950">{t("collapse_all")}</button>
     </div>}
   </div>;
-  const chips = <CategoryChips index={index} counts={counts} selected={category} onSelect={setCategory} t={t} desktop={desktop} total={materials.length}/>;
+  const chips = <CategoryPicker index={index} counts={counts} selected={category} onSelect={setCategory} t={t} desktop={desktop} total={materials.length}/>;
 
   // The catalogue, shelf by shelf. `render` draws one shelf's materials.
   const shelves = render => sectioned

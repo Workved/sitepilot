@@ -10,6 +10,8 @@ export const materialsApi = {
   // Categories (Admin / PM). Each returns { categories } - the whole list.
   addCategory: payload => api("/api/v2/material-categories", { method: "POST", body: json(payload) }),
   updateCategory: (categoryId, changes) => api(`/api/v2/material-categories/${categoryId}`, { method: "PATCH", body: json(changes) }),
+  // Put many materials in one category (null: none) at once.
+  moveMaterials: (materialIds, categoryId) => api("/api/v2/materials/move", { method: "POST", body: json({ material_ids: materialIds, category_id: categoryId }) }),
   deleteCategory: categoryId => api(`/api/v2/material-categories/${categoryId}`, { method: "DELETE" }),
   // Optional photos of a material (up to 6).
   addImage: (materialId, file) => {

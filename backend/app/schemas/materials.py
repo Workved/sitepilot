@@ -44,6 +44,12 @@ class CategoryUpdateIn(BaseModel):
     move: Literal["up", "down"] | None = None
 
 
+class MaterialsMoveIn(BaseModel):
+    material_ids: list[uuid.UUID] = Field(min_length=1, max_length=2000)
+    # null: take them out of every category.
+    category_id: uuid.UUID | None = None
+
+
 class OrderLineIn(BaseModel):
     material_id: uuid.UUID
     # The size or type, for a material that comes in several.
