@@ -173,6 +173,9 @@ VENDOR_COMMANDS = {"ACCEPT", "DECLINE", "CLARIFY"}
 ORDER_COMMANDS = {"ORDERACCEPT": "accepted", "ORDERDECLINE": "declined"}
 # The vendor's answer to "delivery due tomorrow" (material_delivery_tomorrow).
 DELIVERY_COMMANDS = {"ORDERCONFIRM": "confirmed", "ORDERDELAY": "delayed"}
+# Sent only by vendors: on a number that is both staff and vendor contact,
+# these go to the vendor.
+VENDOR_ONLY_COMMANDS = VENDOR_COMMANDS | set(ORDER_COMMANDS) | set(DELIVERY_COMMANDS)
 EMPLOYEE_COMMAND = "STATUS"
 # U6: GATEACCEPT/GATEDECLINE are the WhatsApp analogue of a portal gate
 # acknowledgement (ProjectGateAcknowledgementService, U5) - employee-identity
@@ -320,6 +323,15 @@ class InboundMessageService:
                 provider_message_id, sender_phone, message_text, None, None,
                 "unmatched", "No identity matched this phone number.",
             )
+        keyword = (message_text.split() or [""])[0].upper()
+        if len(vendor_matches) == 1 and len(employee_matches) == 1 and keyword in VENDOR_ONLY_COMMANDS:
+            # One person who is both staff and a vendor's contact (a site
+            # employee who also supplies material, or a tester). A command
+            # only a vendor can send - the Accept / Decline buttons on a job or
+            # material order - can only mean the vendor. Anything else from
+            # this number stays ambiguous, as before.
+            employee_matches = []
+            total_matches = 1
         if total_matches > 1:
             return self._save(
                 provider_message_id, sender_phone, message_text, None, None,
