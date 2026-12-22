@@ -375,3 +375,19 @@ describe("Materials: categories and sizes", () => {
     expect(screen.queryByRole("button", { name: "Categories" })).not.toBeInTheDocument();
   });
 });
+
+describe("Materials: a long directory", () => {
+  it("shows the first rows and more on request, and search reaches the rest", async () => {
+    const many = Array.from({ length: 130 }, (_, n) => ({ id: `m${n}`, name: `Item ${String(n).padStart(3, "0")}`, unit: "piece", specification: null, category_id: null, variants: [], lead_time_days: 1, active: true, vendor_ids: [] }));
+    materialsApi.directory.mockResolvedValue({ ...directory, materials: many });
+    onDesktop();
+    render(<MaterialsPage/>);
+    await screen.findByRole("button", { name: "Add Item 000" });
+    expect(screen.queryByRole("button", { name: "Add Item 040" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show 80 more (90 left)" }));
+    expect(screen.getByRole("button", { name: "Add Item 119" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show 10 more (10 left)" })).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("Search material"), { target: { value: "item 129" } });
+    expect(screen.getByRole("button", { name: "Add Item 129" })).toBeInTheDocument();
+  });
+});

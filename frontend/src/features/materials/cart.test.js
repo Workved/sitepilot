@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addSizes, cartProblem, categoryIndex, daysUntil, groupByVendor, matchesSearch, sectionsFor, splitSizes, suggestedVendorId, tooSoon, vendorChoices } from "./cart";
+import { addSizes, cartProblem, categoryIndex, daysUntil, groupByVendor, matchesSearch, sectionsFor, specWithoutSizes, splitSizes, suggestedVendorId, tooSoon, vendorChoices } from "./cart";
 import { HINDI_KEYS, STRING_KEYS, translate } from "./strings";
 
 const vendors = [
@@ -76,6 +76,12 @@ describe("categories and sizes", () => {
     expect(matchesSearch(conduit, "conduit 25")).toBe(true);
     expect(matchesSearch(conduit, "routing", "Electrical › Routing")).toBe(true);
     expect(matchesSearch(conduit, "conduit 40")).toBe(false);
+  });
+
+  it("leaves the sizes out of the specification line", () => {
+    expect(specWithoutSizes({ specification: "GI / 1 inch / 1.5 inch", variants: ["1 inch", "1.5  inch"] })).toBe("GI");
+    expect(specWithoutSizes({ specification: "20 mm / 25 mm", variants: ["20 mm", "25 mm"] })).toBe("");
+    expect(specWithoutSizes({ specification: "OPC 53, UltraTech", variants: [] })).toBe("OPC 53, UltraTech");
   });
 
   it("allows the same material twice in a cart only in different sizes", () => {

@@ -3,8 +3,8 @@ import { Eye, EyeOff, FolderTree, Package, Pencil, Plus, Search, X } from "lucid
 import { Button, EmptyState, Modal, Pill } from "../../components/ui";
 import { cn } from "../../utils/cn";
 import { materialsApi } from "../../api/materialsApi";
-import { addSizes, categoryAndBelow, categoryCounts, categoryIndex, categoryLabel, matchesSearch, sectionsFor } from "./cart";
-import { CategoryChips, CategorySelect, ManageCategories } from "./Categories";
+import { addSizes, categoryAndBelow, categoryCounts, categoryIndex, categoryLabel, matchesSearch, sectionsFor, specWithoutSizes } from "./cart";
+import { CategoryChips, CategorySelect, Limited, ManageCategories } from "./Categories";
 import { MaterialThumb, PhotoPicker, PhotoViewer, savePhotos } from "./MaterialPhotos";
 
 const inputClass = "h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-[15px] text-slate-950 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10";
@@ -155,7 +155,7 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
       <span className={cn("text-[15px]", material.active ? "text-slate-950" : "text-slate-500")}>{material.name}</span>
       {!material.active && <Pill tone="gray" className="normal-case">{t("hidden")}</Pill>}
     </div>
-    {material.specification && <p className="truncate text-[13px] text-slate-500">{material.specification}</p>}
+    {specWithoutSizes(material) && <p className="truncate text-[13px] text-slate-500">{specWithoutSizes(material)}</p>}
     {material.variants?.length > 0 && <p className="mt-0.5 line-clamp-2 text-[12px] text-slate-500"><span className="text-slate-700">{t("sizes_count", { count: material.variants.length })}:</span> {material.variants.join(" · ")}</p>}
   </div>;
   const sectionHeading = section => (section.id ? [section.group, section.label].filter(Boolean).join(" › ") : t("uncategorised"));
@@ -194,7 +194,8 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
               </thead>
               {sections.map(section => <tbody key={section.id || "other"} className="divide-y divide-line border-b border-line last:border-b-0">
                 {sectioned && <tr className="bg-slate-50/70"><th colSpan={manage ? 6 : 5} scope="colgroup" className="px-4 py-2 text-left text-[13px] font-medium text-slate-700">{sectionHeading(section)} <span className="font-normal text-slate-400">{section.materials.length}</span></th></tr>}
-                {section.materials.map(material => <tr key={material.id} className={cn("align-middle hover:bg-slate-50/60", !material.active && "bg-slate-50/80")}>
+                <Limited key={`${selected}|${query}`} items={section.materials} t={t}>{(visible, more) => <>
+                {visible.map(material => <tr key={material.id} className={cn("align-middle hover:bg-slate-50/60", !material.active && "bg-slate-50/80")}>
                   <td className="px-4 py-3"><div className="flex items-center gap-3"><Thumb material={material} t={t} onView={setViewing} className="size-12"/>{name(material)}</div></td>
                   <td className="px-3 py-3 text-slate-700">{material.unit}</td>
                   <td className="px-3 py-3 text-slate-700">{material.category_id && index.byId[material.category_id] ? categoryLabel(index, material.category_id) : <span className="text-slate-400">—</span>}</td>
@@ -202,6 +203,8 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
                   <td className="max-w-[260px] px-3 py-3 text-slate-700">{vendorNames(material) || <span className="text-slate-400">{t("vendors_none")}</span>}</td>
                   {manage && <td className="px-4 py-3"><Actions material={material} t={t} onEdit={setEditing} onToggle={toggleHidden}/></td>}
                 </tr>)}
+                {more && <tr><td colSpan={manage ? 6 : 5} className="p-0">{more}</td></tr>}
+                </>}</Limited>
               </tbody>)}
               {shown.length === 0 && <tbody><tr><td colSpan={manage ? 6 : 5} className="px-4 py-10 text-center text-slate-500">{t("no_match")}</td></tr></tbody>}
             </table>
@@ -209,8 +212,8 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
         : <div className="grid gap-4">
             {sections.map(section => <section key={section.id || "other"} className="grid gap-1.5" aria-label={sectioned ? sectionHeading(section) : undefined}>
               {sectioned && <h3 className="px-1 text-[13px] text-slate-700">{sectionHeading(section)} <span className="text-slate-400">{section.materials.length}</span></h3>}
-              <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-white">
-                {section.materials.map(material => <li key={material.id} className={cn("flex items-start gap-3 px-4 py-3", !material.active && "bg-slate-50")}>
+              <Limited key={`${selected}|${query}`} items={section.materials} t={t}>{(visible, more) => <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-white">
+                {visible.map(material => <li key={material.id} className={cn("flex items-start gap-3 px-4 py-3", !material.active && "bg-slate-50")}>
                   <Thumb material={material} t={t} onView={setViewing} className="size-14"/>
                   <div className="min-w-0 flex-1">
                     {name(material)}
@@ -219,7 +222,8 @@ export function MaterialDirectory({ directory, t, desktop, onChanged, onCategori
                   </div>
                   {manage && <Actions material={material} t={t} onEdit={setEditing} onToggle={toggleHidden}/>}
                 </li>)}
-              </ul>
+                {more && <li>{more}</li>}
+              </ul>}</Limited>
             </section>)}
             {shown.length === 0 && <p className="rounded-2xl border border-line bg-white px-4 py-6 text-center text-sm text-slate-500">{t("no_match")}</p>}
           </div>}

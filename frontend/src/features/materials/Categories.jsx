@@ -45,6 +45,22 @@ export function CategoryChips({ index, counts, selected, onSelect, t, desktop, s
   </div>;
 }
 
+// Draws a long list a batch at a time, so a directory of a thousand
+// materials stays quick. `children(visible, more)` draws the rows and puts
+// `more` (a "Show N more" button, or null) where it belongs. Give it a `key`
+// that changes with the filters to start again from the top.
+export function Limited({ items, step = 40, t, children }) {
+  const [count, setCount] = useState(step);
+  const left = items.length - count;
+  const more = left > 0
+    ? <button type="button" onClick={() => setCount(current => current + step * 2)}
+        className="flex h-11 w-full items-center justify-center gap-1.5 text-[13px] font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-950">
+        <ChevronDown size={15} aria-hidden="true"/>{t("show_more", { count: Math.min(left, step * 2), total: left })}
+      </button>
+    : null;
+  return children(left > 0 ? items.slice(0, count) : items, more);
+}
+
 // A shelf of materials that opens and closes.
 export function Section({ section, open, onToggle, inOrder = 0, t, children, count }) {
   const label = section.label || t("uncategorised");

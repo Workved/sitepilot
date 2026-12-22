@@ -207,6 +207,8 @@ const STRINGS = {
     no_categories: "No categories yet. Add one, e.g. Electrical or Plumbing.",
     show_section: "Show {name}",
     expand_all: "Open all",
+    show_more: "Show {count} more ({total} left)",
+    col_sizes: "Sizes · tap to add",
     collapse_all: "Close all",
   },
   hi: {
@@ -405,6 +407,8 @@ const STRINGS = {
     no_categories: "अभी कोई श्रेणी नहीं। एक जोड़ें, जैसे Electrical या Plumbing।",
     show_section: "{name} दिखाएँ",
     expand_all: "सब खोलें",
+    show_more: "{count} और दिखाएँ ({total} बाकी)",
+    col_sizes: "साइज़ · जोड़ने के लिए टैप करें",
     collapse_all: "सब बंद करें",
   },
 };
