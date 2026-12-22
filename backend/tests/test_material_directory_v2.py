@@ -408,6 +408,20 @@ class MaterialDirectoryTests(unittest.TestCase):
             other = InboundMessageService(session).process("wamid-shared-2", CEMENT_PHONE, "hello")
             self.assertEqual(other.processing_status, "unmatched")
 
+    def test_accept_works_when_the_vendor_has_the_number_twice_and_it_is_also_staff(self):
+        # The vendor has two contacts with one number (e.g. added twice), and
+        # that number is also a staff user's: still the vendor's Accept.
+        order = self.one_order()
+        with self.Session.begin() as session:
+            session.get(User, OUTSIDER_ID).phone = CEMENT_PHONE
+            primary = session.scalars(select(V2VendorContact).where(V2VendorContact.phone == CEMENT_PHONE)).one()
+            session.add(V2VendorContact(vendor_id=primary.vendor_id, name="Mukesh (site)", phone=CEMENT_PHONE, is_primary=False))
+        with self.Session() as session:
+            result = InboundMessageService(session).process("wamid-twice", CEMENT_PHONE, f"ORDERACCEPT {order['code']}")
+            self.assertEqual((result.processing_status, result.matched_identity_type), ("processed", "vendor_contact"))
+            self.assertEqual(result.matched_identity_id, primary.id)
+            self.assertEqual(session.get(MaterialOrder, uuid.UUID(order["id"])).status, "accepted")
+
     def test_vendor_cannot_answer_another_vendors_order(self):
         order = self.one_order()
         with self.Session() as session:

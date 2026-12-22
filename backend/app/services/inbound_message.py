@@ -357,13 +357,20 @@ class InboundMessageService:
         return [(row[0], row[1]) for row in rows]
 
     def _match_vendor_contacts(self, sender_phone: str) -> list[V2VendorContact]:
-        return list(
-            self.db.scalars(
-                select(V2VendorContact).where(
-                    or_(V2VendorContact.phone == sender_phone, V2VendorContact.whatsapp == sender_phone)
-                )
-            ).all()
-        )
+        """Every vendor contact with this number - but several contacts of the
+        SAME vendor with one number (the vendor added twice, or as both
+        primary and site contact) are one person speaking for that vendor:
+        they count once, as the primary contact if one of them is. Contacts
+        of different vendors with one number stay separate (ambiguous)."""
+        contacts = self.db.scalars(
+            select(V2VendorContact).where(
+                or_(V2VendorContact.phone == sender_phone, V2VendorContact.whatsapp == sender_phone)
+            )
+        ).all()
+        by_vendor: dict = {}
+        for contact in sorted(contacts, key=lambda c: (not c.is_primary, str(c.id))):
+            by_vendor.setdefault(contact.vendor_id, contact)
+        return list(by_vendor.values())
 
     # ---- command parsing + dispatch ---------------------------------------
 
