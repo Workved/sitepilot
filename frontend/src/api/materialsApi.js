@@ -1,0 +1,33 @@
+import { api, fetchBinary } from "./client";
+
+const json = body => JSON.stringify(body);
+
+export const materialsApi = {
+  // Materials, material suppliers, projects this person can order for, units.
+  directory: () => api("/api/v2/materials"),
+  addMaterial: payload => api("/api/v2/materials", { method: "POST", body: json(payload) }),
+  updateMaterial: (materialId, changes) => api(`/api/v2/materials/${materialId}`, { method: "PATCH", body: json(changes) }),
+  // Optional photos of a material (up to 6).
+  addImage: (materialId, file) => {
+    const body = new FormData();
+    body.append("file", file);
+    return api(`/api/v2/materials/${materialId}/images`, { method: "POST", body });
+  },
+  removeImage: (materialId, imageId) => api(`/api/v2/materials/${materialId}/images/${imageId}`, { method: "DELETE" }),
+  image: (materialId, imageId) => fetchBinary(`/api/v2/materials/${materialId}/images/${imageId}`),
+  orders: (params = {}) => {
+    const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value)).toString();
+    return api(`/api/v2/material-orders${query ? `?${query}` : ""}`);
+  },
+  // One order per vendor in the cart.
+  placeOrder: payload => api("/api/v2/material-orders", { method: "POST", body: json(payload) }),
+  cancelOrder: (orderId, reason) => api(`/api/v2/material-orders/${orderId}/cancel`, { method: "POST", body: json({ reason }) }),
+  recordResponse: (orderId, response, note) => api(`/api/v2/material-orders/${orderId}/response`, { method: "POST", body: json({ response, note: note || null }) }),
+  recordDelivery: (orderId, items, note) => api(`/api/v2/material-orders/${orderId}/delivery`, { method: "POST", body: json({ items, note: note || null }) }),
+  addFile: (orderId, file) => {
+    const body = new FormData();
+    body.append("file", file);
+    return api(`/api/v2/material-orders/${orderId}/files`, { method: "POST", body });
+  },
+  downloadFile: (orderId, fileId) => fetchBinary(`/api/v2/material-orders/${orderId}/files/${fileId}`),
+};

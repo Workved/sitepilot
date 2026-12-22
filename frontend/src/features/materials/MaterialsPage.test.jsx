@@ -1,0 +1,205 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../api/materialsApi", () => ({
+  materialsApi: { addImage: vi.fn(), removeImage: vi.fn(), image: vi.fn(), directory: vi.fn(), placeOrder: vi.fn(), orders: vi.fn(), addMaterial: vi.fn(), updateMaterial: vi.fn(), recordDelivery: vi.fn(), cancelOrder: vi.fn(), recordResponse: vi.fn() },
+}));
+
+import { materialsApi } from "../../api/materialsApi";
+import { MaterialsPage } from "./MaterialsPage";
+
+const directory = {
+  materials: [
+    { id: "m-cement", name: "Cement", unit: "bag", specification: "OPC 53", category: "Civil", lead_time_days: 1, active: true, vendor_ids: ["v-cement"] },
+    { id: "m-tile", name: "Floor tile", unit: "box", specification: "600 x 600 mm", category: "Flooring", lead_time_days: 5, active: true, vendor_ids: ["v-tile"] },
+  ],
+  categories: ["Civil", "Flooring"],
+  units: ["bag", "box", "piece"],
+  vendors: [
+    { id: "v-cement", name: "Shree Cement", blocked: false, has_contact: true },
+    { id: "v-tile", name: "Tile World", blocked: false, has_contact: true },
+  ],
+  order_projects: [{ id: "p1", name: "Futurex Office", code: "P-1", site_address: "Sector 62, Noida" }],
+  can_manage: true,
+  whatsapp_enabled: true,
+  today: "2026-12-22",
+};
+
+const order = (overrides = {}) => ({
+  id: "o1", code: "MO1001", status: "sent", project: { id: "p1", name: "Futurex Office", site_address: "Sector 62, Noida" },
+  vendor: { id: "v-cement", name: "Shree Cement" }, delivery_date: "2026-12-24", notes: null, placed_by_name: "Sam", placed_at: "2026-12-22T05:00:00Z",
+  items: [{ id: "i1", material_name: "Cement", unit: "bag", specification: "OPC 53", quantity: "50", received_quantity: null, note: null }],
+  files: [], can_cancel: true, can_record_response: true, can_record_delivery: true, can_attach: true, ...overrides,
+});
+
+beforeEach(() => {
+  window.localStorage.clear();
+  window.history.replaceState({}, "", "/?tab=materials");
+  Object.values(materialsApi).forEach(fn => fn.mockReset());
+  materialsApi.directory.mockResolvedValue(directory);
+  materialsApi.orders.mockResolvedValue({ orders: [order()] });
+  delete window.matchMedia;
+});
+
+function onDesktop() {
+  window.matchMedia = vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+}
+
+describe("Materials: ordering", () => {
+  it("puts two vendors' materials in the cart and places one order per vendor", async () => {
+    materialsApi.placeOrder.mockResolvedValue({ orders: [order(), order({ id: "o2", code: "MO1002", vendor: { id: "v-tile", name: "Tile World" } })] });
+    render(<MaterialsPage/>);
+    fireEvent.change(await screen.findByLabelText("Delivery date"), { target: { value: "2026-12-24" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Cement" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Floor tile" }));
+    // The usual vendor is picked for each, and the tile's 5-day notice is flagged.
+    expect(screen.getByLabelText("Vendor - Cement")).toHaveValue("v-cement");
+    expect(screen.getByText("Usually needs 5 days' notice")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Quantity - Cement"), { target: { value: "50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Quantity - Floor tile +1" }));
+    expect(screen.getByText("2 items · 2 vendors")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    const review = screen.getByRole("region", { name: "Review your order" });
+    expect(within(review).getByText("Shree Cement")).toBeInTheDocument();
+    fireEvent.click(within(review).getByRole("button", { name: "Place 2 orders" }));
+
+    await screen.findByText("2 orders placed");
+    expect(materialsApi.placeOrder).toHaveBeenCalledWith({
+      project_id: "p1", delivery_date: "2026-12-24", notes: null,
+      items: [
+        { material_id: "m-cement", vendor_id: "v-cement", quantity: "50", note: null },
+        { material_id: "m-tile", vendor_id: "v-tile", quantity: "1", note: null },
+      ],
+    });
+    expect(screen.getByText("Each vendor has been sent its order on WhatsApp.")).toBeInTheDocument();
+  });
+
+  it("won't place an order with a missing quantity", async () => {
+    render(<MaterialsPage/>);
+    fireEvent.change(await screen.findByLabelText("Delivery date"), { target: { value: "2026-12-24" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add Cement" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Every material needs a quantity above zero.");
+    expect(screen.getByRole("button", { name: "Place order" })).toBeDisabled();
+  });
+
+  it("switches to Hindi and remembers it", async () => {
+    render(<MaterialsPage/>);
+    await screen.findByLabelText("Delivery date");
+    fireEvent.click(screen.getByRole("button", { name: "हिन्दी" }));
+    expect(screen.getByLabelText("डिलीवरी की तारीख")).toBeInTheDocument();
+    expect(window.localStorage.getItem("siteops.language")).toBe("hi");
+  });
+});
+
+describe("Materials: orders", () => {
+  it("records a partial delivery", async () => {
+    materialsApi.recordDelivery.mockResolvedValue(order({ status: "partly_delivered", items: [{ ...order().items[0], received_quantity: "30" }] }));
+    window.history.replaceState({}, "", "/?tab=materials&view=orders");
+    render(<MaterialsPage/>);
+    fireEvent.click(await screen.findByRole("button", { name: /MO1001/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark delivered" }));
+    fireEvent.change(screen.getByLabelText("Received - Cement"), { target: { value: "30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(materialsApi.recordDelivery).toHaveBeenCalledWith("o1", [{ item_id: "i1", received_quantity: "30" }], ""));
+    expect(await screen.findByText("Partly delivered")).toBeInTheDocument();
+  });
+
+  it("asks for a reason before cancelling", async () => {
+    materialsApi.cancelOrder.mockResolvedValue(order({ status: "cancelled", can_cancel: false, can_record_response: false, can_record_delivery: false, cancel_reason: "Ordered elsewhere" }));
+    window.history.replaceState({}, "", "/?tab=materials&view=orders");
+    render(<MaterialsPage/>);
+    fireEvent.click(await screen.findByRole("button", { name: /MO1001/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel order" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Cancel order" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Reason"), { target: { value: "Ordered elsewhere" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel order" }));
+    await waitFor(() => expect(materialsApi.cancelOrder).toHaveBeenCalledWith("o1", "Ordered elsewhere"));
+    expect(await screen.findByText("Cancelled")).toBeInTheDocument();
+  });
+});
+
+describe("Materials: directory", () => {
+  it("adds a material with its usual vendor", async () => {
+    materialsApi.addMaterial.mockResolvedValue({ id: "m-sand", name: "Sand", unit: "box", specification: null, category: "Civil", lead_time_days: 1, active: true, vendor_ids: ["v-cement"] });
+    window.history.replaceState({}, "", "/?tab=materials&view=directory");
+    render(<MaterialsPage/>);
+    fireEvent.click(await screen.findByRole("button", { name: "Add material" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Sand" } });
+    fireEvent.change(within(dialog).getByLabelText("Unit"), { target: { value: "box" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Shree Cement" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(materialsApi.addMaterial).toHaveBeenCalledWith(expect.objectContaining({ name: "Sand", unit: "box", vendor_ids: ["v-cement"] })));
+    expect(await screen.findByText("Sand")).toBeInTheDocument();
+  });
+});
+
+describe("Materials on a desktop", () => {
+  it("is English only, even if Hindi was picked on a phone", async () => {
+    window.localStorage.setItem("siteops.language", "hi");
+    onDesktop();
+    render(<MaterialsPage/>);
+    expect(await screen.findByRole("tab", { name: "Order" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "हिन्दी" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Materials" })).not.toBeInTheDocument();
+  });
+
+  it("builds the order in the side panel", async () => {
+    materialsApi.placeOrder.mockResolvedValue({ orders: [order()] });
+    onDesktop();
+    render(<MaterialsPage/>);
+    const panel = await screen.findByRole("complementary", { name: "Your order" });
+    expect(within(panel).getByText("Add materials from the list to start an order.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add Cement" }));
+    expect(screen.getByText("In order")).toBeInTheDocument();
+    fireEvent.change(within(panel).getByLabelText("Quantity - Cement"), { target: { value: "50" } });
+    expect(within(panel).getByRole("alert")).toHaveTextContent("Pick the delivery date.");
+    fireEvent.change(within(panel).getByLabelText("Delivery date"), { target: { value: "2026-12-24" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Place order" }));
+
+    await within(panel).findByText("Order placed");
+    expect(materialsApi.placeOrder).toHaveBeenCalledWith(expect.objectContaining({
+      project_id: "p1", delivery_date: "2026-12-24", items: [{ material_id: "m-cement", vendor_id: "v-cement", quantity: "50", note: null }],
+    }));
+  });
+
+  it("shows the chosen order beside the list", async () => {
+    materialsApi.orders.mockResolvedValue({ orders: [order(), order({ id: "o2", code: "MO1002", vendor: { id: "v-tile", name: "Tile World" } })] });
+    window.history.replaceState({}, "", "/?tab=materials&view=orders");
+    onDesktop();
+    render(<MaterialsPage/>);
+    expect(await screen.findByRole("complementary", { name: "MO1001" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "MO1002" }));
+    const panel = screen.getByRole("complementary", { name: "MO1002" });
+    expect(within(panel).getByText("Tile World")).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Mark delivered" })).toBeInTheDocument();
+  });
+
+  it("adds a material with a photo", async () => {
+    const saved = { id: "m-sand", name: "Sand", unit: "bag", specification: null, category: null, lead_time_days: 1, active: true, vendor_ids: [], image_ids: [] };
+    materialsApi.addMaterial.mockResolvedValue(saved);
+    materialsApi.addImage.mockResolvedValue({ ...saved, image_ids: ["img1"] });
+    materialsApi.image.mockResolvedValue({ blob: new Blob(["x"], { type: "image/png" }) });
+    URL.createObjectURL = vi.fn(() => "blob:photo");
+    URL.revokeObjectURL = vi.fn();
+    window.history.replaceState({}, "", "/?tab=materials&view=directory");
+    onDesktop();
+    render(<MaterialsPage/>);
+    fireEvent.click(await screen.findByRole("button", { name: "Add material" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Sand" } });
+    const photo = new File(["png"], "sand.png", { type: "image/png" });
+    fireEvent.change(within(dialog).getByLabelText("Add photos"), { target: { files: [photo] } });
+    expect(within(dialog).getByRole("button", { name: "Remove photo" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(materialsApi.addImage).toHaveBeenCalledWith("m-sand", photo));
+    const row = (await screen.findByText("Sand")).closest("tr");
+    expect(within(row).getByRole("button", { name: "See photos of Sand" })).toBeInTheDocument();
+  });
+});

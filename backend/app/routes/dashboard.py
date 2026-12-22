@@ -47,15 +47,15 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(get_db))
     if user.role in {UserRole.super_admin, UserRole.admin}:
         # Phase 3 U4: cross-project rollup (R7) is Admin-only, per BR-003 -
         # no new Management role, reuses the existing admin bypass pattern.
-        modules = ["projects", "admin_overview", "execution", "communication", "broadcasts", "users"]
+        modules = ["projects", "admin_overview", "execution", "materials", "communication", "broadcasts", "users"]
     elif user.role in {UserRole.project_manager, UserRole.supervisor}:
-        modules = ["projects", "execution", "communication", "users"]
+        modules = ["projects", "execution", "materials", "communication", "users"]
     elif user.role == UserRole.internal_employee:
         # Execution is scoped server-side (list_project_tasks/get_project_task
         # in execution_tasks_v2.py) to only this actor's actively assigned
         # tasks - granting the module here is safe because the underlying
         # data is already filtered, not just the nav entry.
-        modules = ["projects", "execution", "users"]
+        modules = ["projects", "execution", "materials", "users"]
     else:
         modules = ["projects", "users"]
 

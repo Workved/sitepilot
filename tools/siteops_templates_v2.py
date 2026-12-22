@@ -54,6 +54,7 @@ LINKS = {
     "task": APP + "?tab=execution&project={{1}}",
     "approval": APP + "?tab=execution&pane=approvals&project={{1}}",
     "project": APP + "?tab=projects&project={{1}}",
+    "materials": APP + "?tab=materials&project={{1}}",
 }
 
 
@@ -313,6 +314,35 @@ TEMPLATES: list[Template] = [
         ("due tomorrow", "Fire NOC", "25 Dec 2026", "Neha Singh"),
         ("due tomorrow / overdue / escalated", "Approval name", "Due date", "Assignee"),
         link="approval",
+    ),
+    # ---- material orders (Materials tab) --------------------------------
+    Template(
+        "material_order_new", "Vendor primary contact", "material_order.placed",
+        "📦 New material order",
+        "Order: {{1}}\nDeliver on: {{2}}\nSite: {{3}}\nItems ({{4}}): {{5}}\nSite contact: {{6}}\nNote: {{7}}\n\n"
+        "Please accept or decline this order.",
+        ("MO1042", "24 Dec 2026", "Sector 62, Noida", "2", "Cement (OPC 53) - 50 bag; Sand - 2 brass",
+         "Ravi Kumar, +91 98100 12345", "Deliver before 10 AM"),
+        ("Order number", "Delivery date", "Site address", "Number of items", "Items and quantities",
+         "Supervisor name and phone", "Order note (or -)"),
+        quick_replies=("Accept", "Decline"),
+    ),
+    Template(
+        "material_order_cancelled", "Vendor primary contact", "material_order.cancelled",
+        "❎ Material order cancelled",
+        "Order: {{1}}\nWas due on: {{2}}\nReason: {{3}}\nSite contact: {{4}}\n\n"
+        "Please don't deliver this order. Call the site contact if you have questions.",
+        ("MO1042", "24 Dec 2026", "Ordered from another vendor", "Ravi Kumar, +91 98100 12345"),
+        ("Order number", "Delivery date", "Reason", "Supervisor name and phone"),
+    ),
+    Template(
+        "material_order_response", "PM, Supervisor", "material_order.vendor_responded",
+        "📦 Vendor answered a material order",
+        "Order: {{1}}\nVendor: {{2}}\nAnswer: {{3}}\nNote: {{4}}\n\n"
+        "Open the order in SiteOps to see the details.",
+        ("MO1042", "Shree Cement Traders (Mukesh)", "Order accepted", "-"),
+        ("Order number", "Vendor (contact)", "Order accepted / declined", "Vendor's note (or -)"),
+        link="materials",
     ),
     # ---- project and people ----------------------------------------------
     Template(
