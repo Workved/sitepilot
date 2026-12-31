@@ -3,6 +3,16 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://35-172-163-107.sslip.io/api/:path*",
+      "respectOriginCacheControl": false
+    },
+    {
+      "source": "/uploads/:path*",
+      "destination": "https://35-172-163-107.sslip.io/uploads/:path*",
+      "respectOriginCacheControl": false
+    },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
